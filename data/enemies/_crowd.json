@@ -1,0 +1,12 @@
+{
+	"id": "_crowd",
+	"label": "All enemies (crowd)",
+	"order": 100,
+	"rules": true,
+	"desc": "How the whole horde moves as a crowd.",
+	"values": {
+		"crowd_cap": {"value": 40, "min": 5, "max": 200, "step": 1, "label": "Crowd limit", "desc": "Enemies in a 40 px square before walkers behind slow down and queue."},
+		"push": {"value": 6, "min": 0, "max": 20, "step": 0.5, "label": "Push apart", "desc": "How hard enemies push each other apart."},
+		"weave": {"value": 0.35, "min": 0, "max": 1, "step": 0.05, "label": "Side weave", "desc": "Sideways sway, so the horde walks as a band and not in lines."}
+	}
+}

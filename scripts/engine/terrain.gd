@@ -60,8 +60,6 @@ const P_STAIRS := 3
 const P_GATE := 4
 const P_TOWER := 5
 const PIECE_KEYS := ["", "palisade", "stone_wall", "stairs", "gate", "tower"]
-const PIECES_PATH := "res://data/pieces.json"
-static var _defs: Dictionary = {}
 
 var walls_version := 0               # øker når en mur bygges/rives/knuses
 var wall_hp_version := 0            # øker når en mur tar skade (bare for tegning)
@@ -69,6 +67,8 @@ var walls_changed := false           # en mur ble bygget: veikartene må bygges 
 var opened := PackedInt32Array()     # murer som forsvant (knust/revet): veikartene oppdateres bare rundt dem
 var placed := PackedInt32Array()     # ruter der biter nettopp ble bygget (enheter der må flyttes ut)
 var walls_broken := 0
+var _lifts := PackedInt32Array([0, 0, 1, 0, 0, 2])   # løft per bittype (fra data/pieces/, se sync_data)
+var _data_version := -1
 
 
 static func load_map(path: String) -> Terrain:
@@ -134,12 +134,21 @@ func _build(d: Dictionary) -> void:
 		var layer: Dictionary = l
 		if layer.has("ramp"):
 			_add_ramp(_rect(layer["ramp"]), str(layer.get("up", "e")))
+	# Gamle kart (Thornwick): "rocks" = steinrygger, her som høye klipper (nivå 2) ingen kommer over
+	for rk in d.get("rocks", []):
+		_fill(height, _rect(rk), MAX_HEIGHT)
 
 	keep_rect = _rect(d.get("keep", [2, 2, 4, 4]))
 	_fill(keep, keep_rect, 1)
 	keep_center = (Vector2(keep_rect.position) + Vector2(keep_rect.size) * 0.5) * TILE
 	for s in d.get("spawns", []):
-		var r := _rect(s)
+		# To formater: [x, y, b, h] eller {"at": [x, y]} (gamle kart: en stripe på 2 x 7 ruter rundt punktet)
+		var r := Rect2i()
+		if s is Dictionary:
+			var at: Array = (s as Dictionary).get("at", [0, 0])
+			r = _rect([int(at[0]) - 1, int(at[1]) - 3, 2, 7])
+		else:
+			r = _rect(s)
 		spawns.append(r)
 		_fill(spawn, r, 1)
 	test_wall = _rect(d.get("test_wall", [0, 0, 0, 0]))
@@ -148,6 +157,9 @@ func _build(d: Dictionary) -> void:
 		eh[c] = height[c]
 	for c in cells:
 		_piece_links(c)
+	sync_data()             # byggebitenes høyde fra data/pieces/
+	walls_changed = false
+	walls_version = 0
 
 
 func _rect(a: Array) -> Rect2i:
@@ -232,19 +244,9 @@ func _step_ok(a: int, b: int, k: int) -> bool:
 
 # --- Byggebiter: data ---------------------------------------------------------------
 
-static func defs() -> Dictionary:
-	if _defs.is_empty():
-		var f := FileAccess.open(PIECES_PATH, FileAccess.READ)
-		if f != null:
-			var d: Variant = JSON.parse_string(f.get_as_text())
-			if d is Dictionary:
-				_defs = d
-	return _defs
-
-
+# Byggebitenes verdier kommer fra data/pieces/<navn>.json via GameData (kan endres i Laben mens slaget går).
 static func piece_def(kind: int) -> Dictionary:
-	var d: Dictionary = defs().get(PIECE_KEYS[kind], {})
-	return d
+	return GameData.flat("pieces", PIECE_KEYS[kind])
 
 
 static func piece_size(kind: int) -> int:
@@ -269,14 +271,25 @@ func breakable(c: int) -> bool:
 
 
 func _lift(c: int) -> int:
-	var p := piece[c]
-	if p == P_STONE:
-		return 1
-	if p == P_TOWER:
-		return 2
-	return 0
+	return _lifts[piece[c]]
 
 
+## Henter byggebitenes høyde fra GameData på nytt hvis Laben har endret noe. Endret høyde = alle ruter
+## regnes om og veikartene må bygges på nytt (walls_changed). Returnerer true hvis noe endret seg.
+func sync_data() -> bool:
+	if GameData.version == _data_version:
+		return false
+	_data_version = GameData.version
+	var nl := PackedInt32Array()
+	for k in PIECE_KEYS.size():
+		nl.append(0 if k == P_NONE else clampi(int(piece_def(k).get("height", 0)), 0, MAX_HEIGHT))
+	if nl == _lifts:
+		return false
+	_lifts = nl
+	_refresh_area(0, 0, gw - 1, gh - 1)
+	walls_version += 1
+	walls_changed = true
+	return true
 func _eramp(c: int) -> int:
 	return stair[c] if stair[c] != 0 else ramp[c]
 

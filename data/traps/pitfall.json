@@ -1,0 +1,18 @@
+{
+	"id": "pitfall",
+	"label": "Pitfall",
+	"order": 2,
+	"placement": "floor",
+	"size": 1,
+	"branches": ["Stake Pit: also damages heavy", "Deep Pit: more victims before it closes"],
+	"desc": "Trapdoor: light enemies fall in and die, medium are Held. Closes after a number of victims. (Not in the game yet.)",
+	"values": {
+		"cost_timber": {"value": 15, "min": 0, "max": 500, "step": 1, "label": "Cost: timber", "desc": "Timber to build."},
+		"cost_stone": {"value": 5, "min": 0, "max": 500, "step": 1, "label": "Cost: stone", "desc": "Stone to build."},
+		"victims": {"value": 8, "min": 1, "max": 100, "step": 1, "label": "Victims before closing", "desc": "Light enemies it swallows before it closes."},
+		"cooldown": {"value": 12, "min": 0.5, "max": 60, "step": 0.5, "label": "Reopen time", "unit": "s", "desc": "Seconds before it opens again."},
+		"held_time": {"value": 2, "min": 0, "max": 10, "step": 0.1, "label": "Held time (medium)", "unit": "s", "desc": "How long medium enemies are stuck."},
+		"heavy_damage": {"value": 0, "min": 0, "max": 500, "step": 1, "label": "Damage to heavy", "desc": "Stake branch: damage to heavy enemies walking over it."},
+		"wear": {"value": 6, "min": 1, "max": 100, "step": 1, "label": "Wear (closings)", "desc": "Closings before it is worn out. Repaired at dawn."}
+	}
+}

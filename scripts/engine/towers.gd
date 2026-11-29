@@ -1,11 +1,13 @@
 class_name Towers
 extends RefCounted
-## Bueskyttertårn: skyter av seg selv på nærmeste fiende, med høydebonus fra data/pieces.json:
+## Bueskyttertårn: skyter av seg selv på nærmeste fiende, med høydebonus (HeightRules):
 ## høyere enn målet = lengre rekkevidde og mer skade, lavere = mindre skade.
-## Pilene ligger i tabeller og tegnes med én MultiMesh (pbuf: 8 tall per pil).
+## Verdiene (rekkevidde, tid mellom skudd, skade, pilfart) kommer fra data/towers/archer_tower.json.
+## Pilene ligger i tabeller og tegnes med én MultiMesh (pbuf: 8 tall per pil). Bueskytter-soldater bruker
+## de samme pilene (shoot), og hver pil husker hvem som skjøt (til statistikken i Laben).
 
 const PR_MAX := 4000
-const PR_SPEED := 460.0
+const TOWER_ID := "archer_tower"
 
 var t: Terrain
 var eng: UnitEngine
@@ -14,9 +16,8 @@ var shots := 0
 var _range := 190.0
 var _cool_time := 0.45
 var _dmg := 6.0
-var _r_per := 0.15
-var _d_per := 0.10
-var _d_up := -0.10
+var _speed := 460.0
+var _data_version := -1
 var _cool := {}                       # tårn (øvre venstre rute) -> nedtelling
 
 var pr_count := 0
@@ -27,19 +28,13 @@ var _pr_tgt := PackedInt32Array()
 var _pr_t := PackedFloat32Array()
 var _pr_dur := PackedFloat32Array()
 var _pr_dmg := PackedFloat32Array()
+var _pr_src := PackedByteArray()
 
 
 func _init(terrain: Terrain, engine: UnitEngine) -> void:
 	t = terrain
 	eng = engine
-	var d := Terrain.piece_def(Terrain.P_TOWER)
-	_range = float(d.get("range", _range))
-	_cool_time = float(d.get("cooldown", _cool_time))
-	_dmg = float(d.get("damage", _dmg))
-	var hb: Dictionary = Terrain.defs().get("height_bonus", {})
-	_r_per = float(hb.get("range_per_level", _r_per))
-	_d_per = float(hb.get("damage_per_level", _d_per))
-	_d_up = float(hb.get("damage_up_per_level", _d_up))
+	engine.towers = self
 	pbuf.resize(PR_MAX * 8)
 	pbuf.fill(0.0)
 	_pr_from.resize(PR_MAX)
@@ -48,6 +43,18 @@ func _init(terrain: Terrain, engine: UnitEngine) -> void:
 	_pr_t.resize(PR_MAX)
 	_pr_dur.resize(PR_MAX)
 	_pr_dmg.resize(PR_MAX)
+	_pr_src.resize(PR_MAX)
+	_sync()
+
+
+func _sync() -> void:
+	if _data_version == GameData.version:
+		return
+	_data_version = GameData.version
+	_range = GameData.num("towers", TOWER_ID, "range", 190.0)
+	_cool_time = GameData.num("towers", TOWER_ID, "cooldown", 0.45)
+	_dmg = GameData.num("towers", TOWER_ID, "damage", 6.0)
+	_speed = maxf(GameData.num("towers", TOWER_ID, "arrow_speed", 460.0), 1.0)
 
 
 static func center_of(terrain: Terrain, anchor: int) -> Vector2:
@@ -56,16 +63,15 @@ static func center_of(terrain: Terrain, anchor: int) -> Vector2:
 
 # Rekkevidde fra et tårn mot et mål "levels" nivåer lavere (negativt = målet står høyere).
 func range_for(levels: int) -> float:
-	return _range * (1.0 + _r_per * maxf(float(levels), 0.0))
+	return HeightRules.range_for(_range, levels)
 
 
 func damage_for(levels: int) -> float:
-	if levels >= 0:
-		return _dmg * (1.0 + _d_per * levels)
-	return maxf(_dmg * (1.0 + _d_up * -levels), _dmg * 0.25)
+	return HeightRules.damage_for(_dmg, levels)
 
 
 func step(dt: float) -> void:
+	_sync()
 	var max_r := range_for(Terrain.MAX_HEIGHT + 2)
 	var r_cells := int(ceil(max_r / UnitEngine.HASH_CELL))
 	for a in t.towers:
@@ -84,11 +90,12 @@ func step(dt: float) -> void:
 			_cool[a] = 0.1
 			continue
 		_cool[a] = _cool_time
-		_shoot(p, tg, damage_for(levels))
+		shoot(p, tg, damage_for(levels), UnitEngine.SRC_TOWER)
 	_move_arrows(dt)
 
 
-func _shoot(from: Vector2, tg: int, dmg: float) -> void:
+## En pil mot enhet tg. src = hvem som skjøt (UnitEngine.SRC_*).
+func shoot(from: Vector2, tg: int, dmg: float, src: int) -> void:
 	if pr_count >= PR_MAX:
 		return
 	var c := pr_count
@@ -96,8 +103,9 @@ func _shoot(from: Vector2, tg: int, dmg: float) -> void:
 	_pr_to[c] = eng.pos[tg]
 	_pr_tgt[c] = tg
 	_pr_t[c] = 0.0
-	_pr_dur[c] = maxf(from.distance_to(eng.pos[tg]) / PR_SPEED, 0.05)
+	_pr_dur[c] = maxf(from.distance_to(eng.pos[tg]) / _speed, 0.05)
 	_pr_dmg[c] = dmg
+	_pr_src[c] = src
 	pr_count += 1
 	shots += 1
 
@@ -112,7 +120,7 @@ func _move_arrows(dt: float) -> void:
 		var tt := _pr_t[i] + dt
 		if tt >= _pr_dur[i]:
 			if alive:
-				eng.damage(tg, _pr_dmg[i])
+				eng.damage(tg, _pr_dmg[i], _pr_src[i])
 			# Fjern pilen: flytt den siste inn på denne plassen
 			pr_count -= 1
 			var last := pr_count
@@ -123,6 +131,7 @@ func _move_arrows(dt: float) -> void:
 				_pr_t[i] = _pr_t[last]
 				_pr_dur[i] = _pr_dur[last]
 				_pr_dmg[i] = _pr_dmg[last]
+				_pr_src[i] = _pr_src[last]
 			continue
 		_pr_t[i] = tt
 		var q := _pr_from[i].lerp(_pr_to[i], tt / _pr_dur[i])
@@ -142,3 +151,7 @@ func _move_arrows(dt: float) -> void:
 
 func forget(anchor: int) -> void:
 	_cool.erase(anchor)
+
+
+func clear_arrows() -> void:
+	pr_count = 0

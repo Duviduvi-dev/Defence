@@ -1,35 +1,60 @@
 class_name UnitEngine
 extends RefCounted
-## Gjenbrukbar enhetsmotor (flyttet ut av stresstesten). Ingen noder per enhet:
+## Gjenbrukbar enhetsmotor. Ingen noder per enhet:
 ##  - alle enheter er rader i pakkede tabeller (posisjon, hp, type, lag ...), med fri-liste for ledige plasser
 ##  - én MultiMesh tegner alle: ubuf har 12 tall per enhet (8 plassering + 4 farge), skrives direkte
 ##  - nærhetsrutenett (counting sort) per lag, bygd på nytt hver gang gruppe 0 oppdateres
 ##  - 30 Hz kamplogikk: TICK_GROUPS = 2, halve hæren per bilde med dobbel dt
-## Enhetene følger veikartene (FlowField) og høyde-reglene i Terrain: opp ramper, aldri utfor klipper.
-## Murbrytere slår på muren foran seg; knuses den, merkes terrenget og veikartene bygges på nytt.
+## Enhetstypene kommer fra datafilene: data/enemies/*.json (horden, lag 1) og data/soldiers/*.json (dine, lag 0),
+## i den rekkefølgen ("order"). En ny fil = en ny type, uten ny kode. Laben kan endre verdiene mens slaget går.
+## Fiender følger veikartene (FlowField); har typen murskade > 0, bruker den murbryter-veikartet og slår på murer.
+## Kamp: soldater står i ro og slår/skyter nærmeste fiende innen rekkevidde (over 40 px = piler med høydebonus).
+## Fiender som har en soldat innen rekkevidde, stopper og slår. Nærkamp bare på samme høyde (ikke opp på murer).
 
 const MAX_UNITS := 12000
 const TICK_GROUPS := 2
 const HASH_CELL := 40.0
-const SEP_SLICES := 4               # hver enhet regner dytting fra naboer hver 4. oppdatering
-const TEAMS := 2                    # 0 = dine soldater (senere), 1 = horden
-const CROWD_CAP := 40               # så mange fiender før en rute i nærhetsrutenettet regnes som full
+const SEP_SLICES := 4               # hver enhet regner dytting og nye mål hver 4. oppdatering
+const TEAMS := 2                    # 0 = dine soldater, 1 = horden
+const MELEE_MAX := 40.0             # rekkevidde over dette = skyter
 
-# Enhetstyper. Senere: fra datafiler.
+# Horden lastes først i datarekkefølge: walker = 0, breaker = 1 (testene bruker disse)
 const K_WALKER := 0
 const K_BREAKER := 1
-const KIND_NAMES := ["Walker", "Breaker"]
-const SPEED := [46.0, 30.0]
-const SIZE := [4.0, 7.5]
-const MAX_HP := [10.0, 120.0]
-const WALL_DPS := [0.0, 20.0]       # skade per sekund på murer
-const TEAM_OF := [1, 1]
-const COLORS := [Color(0.62, 0.52, 1.0), Color(0.95, 0.38, 0.72)]
+
+# Hvem som gjorde skaden (statistikk i Laben)
+const SRC_TOWER := 0
+const SRC_SOLDIER := 1
+const SRC_TRAP := 2
+const SRC_ENEMY := 3
+const SRC_NAMES := ["Towers", "Soldiers", "Traps", "Enemies (on soldiers)"]
 
 var t: Terrain
 var walker_field: FlowField
 var breaker_field: FlowField
+var towers: Towers                  # settes av Towers (bueskytter-soldater bruker pilene)
 
+# Per type (fra GameData)
+var kind_count := 0
+var k_id := PackedStringArray()
+var k_label := PackedStringArray()
+var k_cat := PackedStringArray()     # "enemies" / "soldiers"
+var k_team := PackedInt32Array()
+var k_speed := PackedFloat32Array()
+var k_size := PackedFloat32Array()
+var k_hp := PackedFloat32Array()
+var k_dmg := PackedFloat32Array()
+var k_rate := PackedFloat32Array()
+var k_reach := PackedFloat32Array()
+var k_wall := PackedFloat32Array()
+var k_keep := PackedFloat32Array()
+var k_color := PackedColorArray()
+var _crowd_cap := 40
+var _push := 6.0
+var _weave := 0.35
+var _data_version := -1
+
+# Per enhet
 var pos := PackedVector2Array()
 var sep := PackedVector2Array()
 var hp := PackedFloat32Array()
@@ -37,16 +62,23 @@ var kind := PackedInt32Array()
 var team := PackedByteArray()
 var alive := PackedByteArray()
 var hcell := PackedInt32Array()     # rute i nærhetsrutenettet (-1 = ikke med)
+var tgt := PackedInt32Array()       # mål i kamp (-1 = ingen)
+var cool := PackedFloat32Array()    # nedtelling til neste slag/skudd
+var born := PackedFloat32Array()    # når den kom inn (tid til drept)
 var free_list := PackedInt32Array()
 var n_hi := 0                       # høyeste brukte plass + 1
 var count := 0
-var count_kind := PackedInt32Array([0, 0])
+var count_kind := PackedInt32Array()
 var ubuf := PackedFloat32Array()
 
 var frame := 0
 var time := 0.0
 var reached := 0                    # fiender som nådde borgen
-var kills := 0                      # fiender drept (tårn, senere soldater og feller)
+var keep_damage := 0.0              # skade på borgen fra dem
+var kills := 0                      # fiender drept
+var kills_kind := PackedInt32Array()     # drept per type (for soldater: tapt)
+var ttk_sum := PackedFloat32Array()      # sum av levetid for drepte, per type
+var dmg_src := PackedFloat32Array([0, 0, 0, 0])
 
 # Nærhetsrutenett: nøkkel = lag * celler + rute
 var _hw := 0
@@ -70,6 +102,10 @@ func _init(terrain: Terrain, walkers: FlowField, breakers: FlowField) -> void:
 	alive.fill(0)
 	hcell.resize(MAX_UNITS)
 	hcell.fill(-1)
+	tgt.resize(MAX_UNITS)
+	tgt.fill(-1)
+	cool.resize(MAX_UNITS)
+	born.resize(MAX_UNITS)
 	ubuf.resize(MAX_UNITS * 12)
 	ubuf.fill(0.0)
 	_hw = int(ceil(t.world_size.x / HASH_CELL))
@@ -78,11 +114,87 @@ func _init(terrain: Terrain, walkers: FlowField, breakers: FlowField) -> void:
 	_hcount.resize(_hcells * TEAMS)
 	_hstart.resize(_hcells * TEAMS + 1)
 	_hitems.resize(MAX_UNITS)
+	_load_kinds()
+
+
+# --- Typene fra datafilene -------------------------------------------------------------
+
+func _load_kinds() -> void:
+	k_id.clear()
+	k_cat.clear()
+	for cat in ["enemies", "soldiers"]:
+		for g in GameData.unit_groups(cat):
+			k_id.append(str((g as Dictionary)["id"]))
+			k_cat.append(cat)
+	kind_count = k_id.size()
+	for arr in [k_team, k_speed, k_size, k_hp, k_dmg, k_rate, k_reach, k_wall, k_keep]:
+		arr.resize(kind_count)
+	k_label.resize(kind_count)
+	k_color.resize(kind_count)
+	count_kind.resize(kind_count)
+	count_kind.fill(0)
+	kills_kind.resize(kind_count)
+	kills_kind.fill(0)
+	ttk_sum.resize(kind_count)
+	ttk_sum.fill(0.0)
+	sync_data()
+
+
+## Henter verdiene på nytt hvis Laben har endret noe. Farge og størrelse oppdateres også på enheter som lever.
+func sync_data() -> void:
+	if _data_version == GameData.version:
+		return
+	_data_version = GameData.version
+	var restyle := false
+	for k in kind_count:
+		var d := GameData.flat(k_cat[k], k_id[k])
+		k_label[k] = str(d.get("label", k_id[k]))
+		k_team[k] = 1 if k_cat[k] == "enemies" else 0
+		k_speed[k] = float(d.get("speed", 40.0))
+		var sz := float(d.get("size", 4.0))
+		var col: Color = d.get("color", Color.WHITE)
+		if k_team[k] == 0:
+			col.a = 0.98        # alfa litt under 1 = dine soldater (3D-visningen skiller lagene på det)
+		if sz != k_size[k] or col != k_color[k]:
+			restyle = true
+		k_size[k] = sz
+		k_color[k] = col
+		k_hp[k] = float(d.get("hp", 10.0))
+		k_dmg[k] = float(d.get("damage", 0.0))
+		k_rate[k] = maxf(float(d.get("attack_rate", 1.0)), 0.01)
+		k_reach[k] = float(d.get("reach", 8.0))
+		k_wall[k] = float(d.get("wall_damage", 0.0))
+		k_keep[k] = float(d.get("keep_damage", 0.0))
+	_crowd_cap = int(GameData.num("enemies", "_crowd", "crowd_cap", 40.0))
+	_push = GameData.num("enemies", "_crowd", "push", 6.0)
+	_weave = GameData.num("enemies", "_crowd", "weave", 0.35)
+	if restyle:
+		for i in n_hi:
+			if alive[i] == 1:
+				_style(i)
+
+
+func kind_index(id: String) -> int:
+	return k_id.find(id)
+
+
+func breaks_walls(k: int) -> bool:
+	return k_wall[k] > 0.0
+
+
+func team_count(tm: int) -> int:
+	var n := 0
+	for k in kind_count:
+		if k_team[k] == tm:
+			n += count_kind[k]
+	return n
 
 
 # --- Enheter inn og ut ---------------------------------------------------------
 
-func spawn(k: int, p: Vector2) -> int:
+func spawn(k: int, p: Vector2, hp_mult := 1.0) -> int:
+	if k < 0 or k >= kind_count:
+		return -1
 	var i := -1
 	if free_list.size() > 0:
 		i = free_list[free_list.size() - 1]
@@ -94,29 +206,38 @@ func spawn(k: int, p: Vector2) -> int:
 		return -1
 	pos[i] = p
 	sep[i] = Vector2.ZERO
-	hp[i] = MAX_HP[k]
+	hp[i] = k_hp[k] * hp_mult
 	kind[i] = k
-	team[i] = TEAM_OF[k]
+	team[i] = k_team[k]
 	alive[i] = 1
 	hcell[i] = -1
+	tgt[i] = -1
+	cool[i] = 0.0
+	born[i] = time
 	count += 1
 	count_kind[k] += 1
+	_style(i)
+	return i
+
+
+# Plassering + farge i tegnebufferen.
+func _style(i: int) -> void:
 	var o := i * 12
-	var s: float = SIZE[k]
-	var col: Color = COLORS[k]
+	var k := kind[i]
+	var s := k_size[k]
+	var col := k_color[k]
 	ubuf[o] = s
 	ubuf[o + 1] = 0.0
 	ubuf[o + 2] = 0.0
-	ubuf[o + 3] = p.x
+	ubuf[o + 3] = pos[i].x
 	ubuf[o + 4] = 0.0
 	ubuf[o + 5] = s
 	ubuf[o + 6] = 0.0
-	ubuf[o + 7] = p.y
+	ubuf[o + 7] = pos[i].y
 	ubuf[o + 8] = col.r
 	ubuf[o + 9] = col.g
 	ubuf[o + 10] = col.b
-	ubuf[o + 11] = 1.0
-	return i
+	ubuf[o + 11] = col.a
 
 
 func remove(i: int) -> void:
@@ -131,13 +252,18 @@ func remove(i: int) -> void:
 	free_list.append(i)
 
 
-## Skade på en enhet. Returnerer true hvis den døde.
-func damage(i: int, dmg: float) -> bool:
-	if alive[i] == 0:
+## Skade på en enhet fra en kilde (SRC_*). Returnerer true hvis den døde.
+func damage(i: int, dmg: float, src := SRC_TOWER) -> bool:
+	if alive[i] == 0 or dmg <= 0.0:
 		return false
+	dmg_src[src] += minf(dmg, hp[i])
 	hp[i] -= dmg
 	if hp[i] <= 0.0:
-		kills += 1
+		var k := kind[i]
+		kills_kind[k] += 1
+		if team[i] == 1:
+			kills += 1
+			ttk_sum[k] += time - born[i]
 		remove(i)
 		return true
 	return false
@@ -148,50 +274,143 @@ func clear() -> void:
 		remove(i)
 
 
+## Fjerner alle enheter på et lag.
+func clear_team(tm: int) -> void:
+	for i in n_hi:
+		if alive[i] == 1 and team[i] == tm:
+			remove(i)
+
+
+func reset_stats() -> void:
+	kills = 0
+	reached = 0
+	keep_damage = 0.0
+	kills_kind.fill(0)
+	ttk_sum.fill(0.0)
+	dmg_src.fill(0.0)
+
+
 # --- Hovedløkka ----------------------------------------------------------------
 
 func step(dt: float) -> void:
+	sync_data()
 	frame += 1
 	time += dt
 	var g := frame % TICK_GROUPS
 	if g == 0:
 		_build_hash()
 	var udt := dt * TICK_GROUPS
+	var fighting := team_count(0) > 0
 	for i in range(g, n_hi, TICK_GROUPS):
-		if alive[i] == 1 and team[i] == 1:
+		if alive[i] == 0:
+			continue
+		if team[i] == 1:
+			if fighting and _horde_fight(i, udt):
+				continue
 			_move_horde(i, udt)
+		else:
+			_soldier(i, udt)
+
+
+# Fiende: står det en soldat innen rekkevidde, stopper den og slår. Returnerer true hvis den sloss.
+func _horde_fight(i: int, dt: float) -> bool:
+	var k := kind[i]
+	if k_dmg[k] <= 0.0:
+		return false
+	var p := pos[i]
+	var reach := k_reach[k] + k_size[k] * 0.5
+	var ranged := k_reach[k] > MELEE_MAX
+	var tg := tgt[i]
+	if (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0 or (tg >= 0 and alive[tg] == 0):
+		tg = find_nearest(p, 0, int(ceil(reach / HASH_CELL)), reach * reach)
+		if tg >= 0 and not ranged and t.eh[t.cell_at(pos[tg])] != t.eh[t.cell_at(p)]:
+			tg = -1           # nærkamp når ikke opp på muren
+		tgt[i] = tg
+	if tg < 0 or alive[tg] == 0:
+		return false
+	var c := cool[i] - dt
+	if c <= 0.0:
+		var dmg := k_dmg[k]
+		if ranged and t.eh[t.cell_at(pos[tg])] > t.eh[t.cell_at(p)]:
+			dmg *= HeightRules.cover_factor()
+		damage(tg, dmg, SRC_ENEMY)
+		c += 1.0 / k_rate[k]
+	cool[i] = c
+	return true
+
+
+# Soldat: står i ro og slår/skyter nærmeste fiende innen rekkevidde.
+func _soldier(i: int, dt: float) -> void:
+	var k := kind[i]
+	var c := cool[i] - dt
+	if c > 0.0:
+		cool[i] = c
+		return
+	var p := pos[i]
+	var ranged := k_reach[k] > MELEE_MAX
+	var max_r := k_reach[k] + k_size[k] * 0.5
+	if ranged:
+		max_r = HeightRules.range_for(k_reach[k], Terrain.MAX_HEIGHT + 1)
+	var tg := tgt[i]
+	if tg < 0 or alive[tg] == 0 or (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0:
+		tg = find_nearest(p, 1, int(ceil(max_r / HASH_CELL)), max_r * max_r)
+		tgt[i] = tg
+	if tg < 0:
+		cool[i] = 0.0
+		return
+	var levels := int(t.eh[t.cell_at(p)]) - int(t.eh[t.cell_at(pos[tg])])
+	var d2 := p.distance_squared_to(pos[tg])
+	if ranged:
+		var r := HeightRules.range_for(k_reach[k], levels)
+		if d2 > r * r:
+			cool[i] = 0.0
+			return
+		var dmg := HeightRules.damage_for(k_dmg[k], levels)
+		if towers != null:
+			towers.shoot(p, tg, dmg, SRC_SOLDIER)
+		else:
+			damage(tg, dmg, SRC_SOLDIER)
+	else:
+		var r := k_reach[k] + k_size[k] * 0.5 + k_size[kind[tg]] * 0.5
+		if d2 > r * r or levels != 0:
+			cool[i] = 0.0
+			return
+		damage(tg, k_dmg[k], SRC_SOLDIER)
+	cool[i] = 1.0 / k_rate[k]
 
 
 func _move_horde(i: int, dt: float) -> void:
 	var p := pos[i]
 	var c := t.cell_at(p)
+	var k := kind[i]
 	if t.keep[c] == 1:
 		reached += 1
+		keep_damage += k_keep[k]
 		remove(i)
 		return
-	var k := kind[i]
-	var f := breaker_field if k == K_BREAKER else walker_field
+	var breaker := k_wall[k] > 0.0
+	var f := breaker_field if breaker else walker_field
 	var nx := f.next[c]
 	# Murbryter: står den inntil muren den vil gjennom, slår den på den i stedet for å gå
-	if k == K_BREAKER and nx >= 0 and t.breakable(nx):
+	if breaker and nx >= 0 and t.breakable(nx):
 		if p.distance_squared_to(t.cell_center(nx)) < Terrain.TILE * Terrain.TILE * 0.85:
-			t.damage_wall(nx, float(WALL_DPS[k]) * dt)
+			t.damage_wall(nx, k_wall[k] * dt)
 			return
 	var d := f.dir[c]
 	if d == Vector2.ZERO and nx >= 0:
 		d = (t.cell_center(nx) - p).normalized()
-	var spd: float = SPEED[k]
+	var spd := k_speed[k]
 	# Trengsel: er det fullt rett foran, går vandrerne saktere / stopper. Da bygger køen seg bakover
 	# i stedet for at alle stables på samme punkt. Murbrytere presser seg gjennom.
-	if k == K_WALKER and d != Vector2.ZERO:
+	if not breaker and d != Vector2.ZERO:
 		var key := int(team[i]) * _hcells + _hash_index(p + d * (HASH_CELL * 0.6))
 		var dens := _hstart[key + 1] - _hstart[key]
-		if dens > CROWD_CAP:
-			spd *= maxf(0.0, 1.0 - float(dens - CROWD_CAP) / float(CROWD_CAP))
+		if dens > _crowd_cap:
+			spd *= maxf(0.0, 1.0 - float(dens - _crowd_cap) / float(_crowd_cap))
 	var v := d * spd
 	if d != Vector2.ZERO:
 		# Litt sidelengs svai per enhet, så horden går som et bredt band og ikke i rette tog
-		v += Vector2(-d.y, d.x) * (sin(time * 0.8 + i * 2.399) * 0.35 * spd)
+		v += Vector2(-d.y, d.x) * (sin(time * 0.8 + i * 2.399) * _weave * spd)
 	if (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0:
 		sep[i] = _separation(i, p)
 	v += sep[i]
@@ -265,7 +484,7 @@ func _separation(i: int, p: Vector2) -> Vector2:
 	if cnt <= 1:
 		return Vector2.ZERO
 	var push := Vector2.ZERO
-	var r: float = SIZE[kind[i]] + 1.0
+	var r: float = k_size[kind[i]] + 1.0
 	var r2 := r * r
 	var offset := (i + frame) % cnt
 	for m in mini(cnt, 10):
@@ -277,10 +496,10 @@ func _separation(i: int, p: Vector2) -> Vector2:
 		if d2 < r2 and d2 > 0.0001:
 			var dl := sqrt(d2)
 			push += d / dl * (r - dl)
-	return push * 6.0
+	return push * _push
 
 
-# Nærmeste enhet fra et gitt lag innen max_d2 (for kamp senere: tårn, bueskyttere).
+# Nærmeste levende enhet fra et lag innen max_d2 (tårn, soldater, fiender som slåss).
 func find_nearest(p: Vector2, on_team: int, r_cells: int, max_d2: float) -> int:
 	var cx := clampi(int(p.x / HASH_CELL), 0, _hw - 1)
 	var cy := clampi(int(p.y / HASH_CELL), 0, _hh - 1)

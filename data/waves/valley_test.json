@@ -1,0 +1,16 @@
+{
+	"id": "valley_test",
+	"label": "Valley test",
+	"order": 1,
+	"map": "res://data/maps/valley_test.json",
+	"desc": "Nights and waves on the Valley test map. Wave N size = start size x growth^(N-1). The mix comes from each enemy's share of waves.",
+	"values": {
+		"nights": {"value": 10, "min": 1, "max": 40, "step": 1, "label": "Nights", "desc": "Nights on this map (Normal length)."},
+		"base": {"value": 150, "min": 1, "max": 5000, "step": 1, "label": "Night 1 size", "desc": "Enemies in the first wave."},
+		"growth": {"value": 1.36, "min": 1, "max": 2, "step": 0.01, "label": "Growth per night", "desc": "Each night is this many times bigger than the one before."},
+		"hp_growth": {"value": 0.04, "min": 0, "max": 0.5, "step": 0.01, "label": "Hp growth per night", "desc": "Extra enemy hit points per night (0.04 = +4 % per night)."},
+		"spawn_seconds": {"value": 35, "min": 1, "max": 300, "step": 1, "label": "Arrival time", "unit": "s", "desc": "Seconds over which wave 1 arrives."},
+		"spawn_seconds_per_night": {"value": 3, "min": 0, "max": 60, "step": 1, "label": "Arrival time per night", "unit": "s", "desc": "Extra arrival seconds per night."},
+		"keep_hp": {"value": 2000, "min": 1, "max": 50000, "step": 50, "label": "Keep hit points", "desc": "The keep falls at 0."}
+	}
+}

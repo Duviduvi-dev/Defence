@@ -1,0 +1,18 @@
+{
+	"id": "swinging_mace",
+	"label": "Swinging Mace",
+	"order": 3,
+	"placement": "wall",
+	"size": 1,
+	"branches": ["Spiked Mace: adds Bleeding", "Twin Maces: two sweeps in a row"],
+	"desc": "Spiked ball on a chain sweeps across the corridor in front of a stone wall: damage and Thrown sideways. (Not in the game yet.)",
+	"values": {
+		"cost_timber": {"value": 10, "min": 0, "max": 500, "step": 1, "label": "Cost: timber", "desc": "Timber to build."},
+		"cost_stone": {"value": 15, "min": 0, "max": 500, "step": 1, "label": "Cost: stone", "desc": "Stone to build."},
+		"damage": {"value": 20, "min": 0, "max": 500, "step": 1, "label": "Damage", "desc": "Damage to each enemy hit."},
+		"cooldown": {"value": 3, "min": 0.2, "max": 30, "step": 0.1, "label": "Cooldown", "unit": "s", "desc": "Seconds between sweeps."},
+		"reach": {"value": 3, "min": 1, "max": 8, "step": 1, "label": "Reach", "unit": "cells", "desc": "How far from the wall it sweeps."},
+		"throw_dist": {"value": 2, "min": 0, "max": 8, "step": 0.5, "label": "Throw distance", "unit": "cells", "desc": "How far light enemies are thrown (heavy: much less)."},
+		"wear": {"value": 60, "min": 1, "max": 500, "step": 1, "label": "Wear (uses)", "desc": "Sweeps before it is worn out."}
+	}
+}
