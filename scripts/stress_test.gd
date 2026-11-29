@@ -723,7 +723,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_SPACE:
 			_paused = not _paused
 		KEY_ESCAPE:
-			get_tree().quit()
+			get_tree().change_scene_to_file("res://main.tscn")
 
 
 # Tegner borgen, murene og tårnene (én gang).

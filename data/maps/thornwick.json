@@ -1,0 +1,43 @@
+{
+	"id": "thornwick",
+	"name": "Thornwick Ford",
+	"desc": "A walled keep at the river ford. Two rock ridges split the eastern fields into narrow passes.",
+	"size": [160, 100],
+	"nights": 10,
+	"keep": [12, 46, 5, 8],
+	"keep_hp": 2000,
+	"start": {
+		"silver": 300,
+		"timber": 400,
+		"regiments": ["spear", "spear", "archer"]
+	},
+	"dawn": {
+		"silver": 120,
+		"silver_per_night": 20,
+		"timber": 150,
+		"timber_per_night": 25
+	},
+	"horde": {
+		"base": 150,
+		"growth": 1.36,
+		"hp_growth": 0.04,
+		"runners_from_night": 2,
+		"runner_share": 0.08,
+		"runner_share_per_night": 0.025,
+		"spawn_seconds": 35,
+		"spawn_seconds_per_night": 3
+	},
+	"spawns": [
+		{"at": [158, 50], "from_night": 1},
+		{"at": [158, 20], "from_night": 3},
+		{"at": [158, 82], "from_night": 5},
+		{"at": [132, 1], "from_night": 7},
+		{"at": [132, 98], "from_night": 8}
+	],
+	"rocks": [
+		[60, 0, 4, 30], [60, 38, 4, 24], [60, 70, 4, 30],
+		[100, 0, 3, 15], [100, 25, 3, 23], [100, 55, 3, 25], [100, 88, 3, 12],
+		[30, 18, 4, 3], [34, 76, 5, 4], [44, 30, 2, 5], [80, 40, 3, 3], [85, 62, 4, 2],
+		[118, 32, 5, 4], [124, 70, 4, 4], [140, 10, 3, 6], [138, 86, 4, 5]
+	]
+}

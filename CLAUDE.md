@@ -21,14 +21,21 @@ graphics settings `Gfx`, UI kit `shared/ui/`, test runner `tools/run.ps1`, dev-t
 5. Commit with a short message describing the change, then push.
 If the session cannot run Godot or Git on his PC (cloud session), say so plainly and ask him to run the check.
 
-### Git (not set up yet)
-- Plan: repo = this folder only (not `C:\Dev`), private GitHub repo under `Duviduvi-dev`, branch `main` = prod,
-  feature branches = test. Same Git setup as ironwood-siege (GitHub Desktop's git.exe, `GCM_INTERACTIVE=always`).
+### Git
+- Repo: this folder only (not `C:\Dev`), branch `main` = prod, feature branches = test.
+- Git is not on PATH. Use GitHub Desktop's copy: `$env:LOCALAPPDATA\GitHubDesktop\app-3.6.11\resources\app\git\cmd\git.exe`
+  (the version folder changes when GitHub Desktop updates; search for `git.exe` under `GitHubDesktop` if it moves).
+- Remote: private GitHub repo under `Duviduvi-dev` (see "Status" for whether it exists yet). Pushing uses Git
+  Credential Manager; set `$env:GCM_INTERACTIVE = "always"` so its sign-in window can appear.
 
 ### Checking for errors
-- Godot path: `C:\Users\andre\Downloads\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe`
-- `<godot.exe> --headless --path . --editor --quit` and read the output for `SCRIPT ERROR` / `Parse Error`.
-- Real test: `<godot.exe> --headless --path . res://stress_test.tscn --quit-after 600`.
+- Godot path: `C:\Users\andre\Desktop\Godot_v4.7.2-stable_win64.exe` (moved from Downloads; no console exe any more,
+  so output only comes through `--log-file <file>`; `tools/run.ps1` does this for you).
+- `<godot.exe> --headless --path . --editor --quit --log-file <log>` and read the log for `SCRIPT ERROR` / `Parse Error`.
+- Real test (10 nights, no window): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\run.ps1 battle -Headless --autotest --nights=10`.
+  Prints one `NIGHT` line per night (horde size, kills, losses, keep hp, logic ms avg/peak) and `AUTOTEST END/DONE`.
+- Screenshots (window off-screen, never covers his screen): `tools\run.ps1 battle --autotest --shot=<folder>`
+  (prepare, night close, night far, dawn) and `tools\run.ps1 main --shot=<folder>` (menu). Look at them after UI changes.
 
 ## Decisions so far
 - Own world, **not** part of The Hunter's Road universe (ironwood-siege). Do not reuse its names or lore.
@@ -43,7 +50,8 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - **Never one node per unit.** Units are rows in packed arrays (`PackedVector2Array`, `PackedFloat32Array`, ...).
 - Draw all units with one `MultiMesh` (2D buffer: 8 floats transform + 4 floats colour per instance; write the
   buffer directly, never `set_instance_*` per unit).
-- Pathing: one shared flow field (BFS from the goal), rebuilt only when walls change. No per-unit pathfinding.
+- Pathing: one shared flow field for the horde (weighted Dijkstra from the keep), rebuilt only when walls change;
+  regiments get one BFS each per move order. No per-unit pathfinding.
 - Neighbour lookups: grid hash rebuilt per frame (counting sort), one per team.
 - Spread expensive work over frames (retarget every N frames, staggered by index).
 - Battle tick: each unit's logic runs at 30 Hz (`TICK_GROUPS = 2`: half the units per frame, dt doubled; hash rebuilt
@@ -52,10 +60,33 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - Graphics options never touch gameplay (same rule as ironwood-siege).
 
 ## Project layout
-- `stress_test.tscn` + `scripts/stress_test.gd`: phase 0 stress test (main scene for now). Defenders behind a wall
-  with three gaps and six towers, attackers follow the flow field to the keep on the left and respawn. Auto-ramps
+- `main.tscn` + `scripts/main_menu.gd`: main menu (campaign length Short/Normal/Long, Start battle, Stress test,
+  Credits with `Engine.get_license_text()`, Quit). Main scene.
+- `scripts/session.gd` (autoload `Session`): map path, length choice, test flags from `-- --autotest --nights=N --shot=<dir>`.
+- `data/maps/*.json`: one file per map (size, keep rect + hp, rocks, spawns with `from_night`, start resources and
+  regiments, dawn rewards, horde curve: base/growth/hp_growth/runner share/spawn seconds, `nights`).
+  `scripts/map_data.gd` (`MapData`) loads it; `night_plan(map, n, total)` stretches the curve so the last night is
+  always the map's last night whatever the length option.
+- `battle.tscn` + `scripts/battle.gd`: one battle. Phases PREPARE (build, recruit, move) -> NIGHT (spawning, fight)
+  -> DAWN (rewards, `dawn_reinforce`) -> next PREPARE; WON after the last night, LOST when the keep falls. Camera,
+  input (build tools Q/E/T/X, drag lines of palisade, click gate to open/close, box/shift select, right-click move
+  with side-by-side formation), drawing (ground/structures redrawn only on change, overlay every frame), speed
+  1x/2x/3x as extra steps of max 0.05 s, autotest + screenshot mode at the bottom.
+- `scripts/battle_sim.gd` (`BattleSim`, RefCounted, no nodes): tile grid (24 px; empty/rock/palisade/gate/tower/keep,
+  hp per tile), all units in packed arrays (MAX_UNITS 12000, free list, `n_hi`), regiments (`BattleSim.Regiment`,
+  max 24, per-regiment BFS route in `rdist`/`rnext` slices), towers + keep shooting, arrows. Horde route map:
+  weighted 8-direction Dijkstra (bucket queue) from the keep; walls cost `1 + hp/8` per tile so the horde goes
+  around if there is a gap and breaks through if the detour is too long. Building -> full rebuild (~25 ms, done at
+  latest when the night starts: `flush()`); a wall breaking or gate opening only lowers distances, spread over frames
+  (`_lower_cell`/`_spread_lower`, LOWER_BUDGET cells per step). `hnext`/`hdir` are computed lazily per cell (-2 =
+  unknown); `hdir` is a smooth slope direction, plus a per-unit sine weave so the horde moves as a band.
+  Unit stats, building costs and regiment defs are the arrays/consts at the top (one place to tune).
+- `scripts/battle_hud.gd` (`BattleHud`): top bar, build/recruit/start buttons, help line, messages, centre panel.
+  `scripts/minimap.gd` (`Minimap`): Image of the tile grid, units as pixels 4x/s, click/drag to move the camera.
+- `stress_test.tscn` + `scripts/stress_test.gd`: phase 0 stress test (from the menu; Esc returns to menu). Auto-ramps
   units from 2000 (+1000 per ~7 s) while fps >= 57, then shows "RESULT: about N units at 60 fps". VSync is off in
   `project.godot` so fps shows real headroom.
+- `tools/run.ps1`: runs a scene in the background (off-screen window or `-Headless`, log printed, timeout).
 - `LES-MEG.md`: the owner's readme in Norwegian (keep it updated when features change).
 
 ## Conventions
@@ -78,3 +109,8 @@ The game lives or dies on unit count (target: several thousand units fighting at
   Manual 16000 units: 18 fps / 54 ms (superlinear: dense chokepoint cells make _find and separation expensive;
   defender slots also wrap and stack). Estimated limit ~10-11k at 60 fps in debug. Later fixes if needed: cap
   checks per cell in _find, cheaper crowd separation, release build, C# battle loop.
+- 2026-11-29: Git repo created locally (branch `main`). Milestone 1 built: Thornwick Ford map, palisade/gate/archer
+  tower, Levy spears + Archers regiments, Husks + Runners, prepare/night/dawn loop, keep that can fall, camera,
+  minimap, pause, 1x/2x/3x. Autotest (simple ring defence, no player skill) survives 8 of 10 nights; logic 2.2 ms
+  avg / 7 ms peak at ~1400 horde. Nights take ~130-160 game seconds (long walk from the east edge).
+  Not checked by the owner yet: feel, balance, controls.
