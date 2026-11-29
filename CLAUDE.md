@@ -53,7 +53,7 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
 - Walls **redirect** common enemies (they never damage walls; if fully enclosed they crowd at the wall point nearest
   the keep). Only breakers (brutes, rams/siege beasts, sappers) attack walls, at the cheapest point. Two flow fields.
 - **Traps** (Orcs Must Die feel, nothing copied): floor, wall, gatehouse and height traps, combos (tar + fire, slow +
-  spikes, knockback into ravines), cooldown + wear, upgrade branches. Details in `docs/design.md`.
+  spikes, knockback into ravines), cooldown + wear, upgrade branches. Traps are the most important defence system. Catalogue: `docs/traps.md`.
 - Large maps with camera pan/zoom + minimap. Pause any time (orders while paused), speed 1x/2x/3x.
 - Nights per map live in map data (default 10, varies per map) + a campaign length option. Never hard-code it.
 - Setting: **dark fantasy kingdom** (simple shapes read as soldiers, walls, siege beasts). Design: `docs/design.md`.
