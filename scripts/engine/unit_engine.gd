@@ -18,13 +18,15 @@ const CROWD_CAP := 40               # så mange fiender før en rute i nærhetsr
 # Enhetstyper. Senere: fra datafiler.
 const K_WALKER := 0
 const K_BREAKER := 1
-const KIND_NAMES := ["Walker", "Breaker"]
-const SPEED := [46.0, 30.0]
-const SIZE := [4.0, 7.5]
-const MAX_HP := [10.0, 120.0]
-const WALL_DPS := [0.0, 20.0]       # skade per sekund på murer
-const TEAM_OF := [1, 1]
-const COLORS := [Color(0.62, 0.52, 1.0), Color(0.95, 0.38, 0.72)]
+const K_SOLDIER := 2                # plassholder for dine soldater (står i ro foreløpig, ingen kamp ennå)
+const KIND_NAMES := ["Walker", "Breaker", "Soldier"]
+const SPEED := [46.0, 30.0, 0.0]
+const SIZE := [4.0, 7.5, 5.0]
+const MAX_HP := [10.0, 120.0, 30.0]
+const WALL_DPS := [0.0, 20.0, 0.0]  # skade per sekund på murer
+const TEAM_OF := [1, 1, 0]
+# Alfa litt under 1 = dine soldater (3D-visningen skiller lagene i samme buffer på den)
+const COLORS := [Color(0.62, 0.52, 1.0), Color(0.95, 0.38, 0.72), Color(0.95, 0.78, 0.4, 0.98)]
 
 var t: Terrain
 var walker_field: FlowField
@@ -40,7 +42,7 @@ var hcell := PackedInt32Array()     # rute i nærhetsrutenettet (-1 = ikke med)
 var free_list := PackedInt32Array()
 var n_hi := 0                       # høyeste brukte plass + 1
 var count := 0
-var count_kind := PackedInt32Array([0, 0])
+var count_kind := PackedInt32Array([0, 0, 0])
 var ubuf := PackedFloat32Array()
 
 var frame := 0
@@ -115,7 +117,7 @@ func spawn(k: int, p: Vector2) -> int:
 	ubuf[o + 8] = col.r
 	ubuf[o + 9] = col.g
 	ubuf[o + 10] = col.b
-	ubuf[o + 11] = 1.0
+	ubuf[o + 11] = col.a
 	return i
 
 

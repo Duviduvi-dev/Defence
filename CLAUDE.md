@@ -42,6 +42,9 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
   (overview, bridge, ramp, mound, walled walker/breaker field, crowd, breach).
 - Every MultiMesh that draws units needs `custom_aabb` covering the whole map, or Godot hides all units when their
   first position is off-screen (bug found 2026-11-29).
+- 3D prototype: `tools\run.ps1 field_test_3d --shot=<folder>` (8 shots day/night, near/far/rotated, plus `PICK` lines:
+  mouse picking self-check, expect 0 wrong) and `tools\run.ps1 field_test_3d --fpsbench [--size=3840x2160]`
+  (`FPSBENCH` lines for 2000/5000/8000 units; `field_test --fpsbench` gives the 2D numbers).
 
 ## Decisions so far
 - Own world, **not** part of The Hunter's Road universe (ironwood-siege). Do not reuse its names or lore.
@@ -139,6 +142,22 @@ The game lives or dies on unit count (target: several thousand units fighting at
     right drag removes, G = stone wall across the ramp, R = remove all, F = field overlay, PgUp/PgDn units, HUD.
     `--autotest`: 3 min, builds a demo castle at 60 s (palisade line with gate over the valley + stone wall, 2 towers,
     stairs at the ramp top), opens the gate at 120 s, route work spread per frame like the game. `--shot`: same castle.
+- **3D view layer** (branch `feature/3d-prototype`, Forward+; simulation untouched, 1 cell = 1 m, `LEVEL_H` 0.8 m):
+  - `scripts/view3d/ground_data.gd` (`GroundData`): per-cell standing height (base level, rise, uphill dir: ramps over
+    the whole ramp, stairs over one cell, wall walk / tower top = `eh`) in an RGBAF texture, updated on
+    `walls_version`; `pick_level_at` = visible top (palisade/closed gate included) for mouse picking.
+  - `scripts/view3d/units_3d.gd` (`Units3D`): one MultiMeshInstance3D for horde, one for defenders, one for arrows.
+    They use the engine's 2D buffers **as is** (`TRANSFORM_2D` multimesh in 3D, node basis maps x->x, y->z, model -z
+    -> up); the shader reads the height texture, so no per-unit CPU work. Team split by colour alpha (< 0.99 =
+    defender, `UnitEngine.COLORS`). Blob shadow = second transparent surface; units cast no shadows.
+  - `scripts/view3d/terrain_mesh_3d.gd` (`TerrainMesh3D`): terrain ArrayMesh (per-cell tops with low-poly jitter on
+    interior corners, banded cliff walls, chasms, skirts), ~140 ms at load. `mesh_builder.gd` (`MeshBuilder`): faces
+    with flat normals, auto winding. `pieces_3d.gd` (`Pieces3D`): all pieces + keep as one mesh, rebuilt on change.
+  - `scripts/view3d/rts_camera_3d.gd` (`RtsCamera3D`): focus/dist/yaw, pitch 42-57 deg by zoom, WASD/edge/middle
+    drag, wheel zoom to cursor, Q/E rotate, clamped to the map.
+  - `field_test_3d.tscn` + `scripts/field_test_3d.gd`: same field test in 3D; ray-march picking (`pick()`), build
+    preview, sun with 4-split shadows (max distance follows zoom), night toggle N (moonlight + torch OmniLights),
+    K = placeholder soldiers (`UnitEngine.K_SOLDIER`, team 0, never moves).
 - `tools/run.ps1`: runs a scene in the background (off-screen window or `-Headless`, log printed, timeout).
 - `LES-MEG.md`: the owner's readme in Norwegian (keep it updated when features change).
 
@@ -175,3 +194,20 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - 2026-11-29: milestone 1 step 2 (castle pieces) on `feature/castle-pieces`: palisade, stone wall with wall walk,
   stairs, gate, 2x2 archer tower with height bonus, build tools in the field test, full route rebuild spread over
   frames (peak frame 12.6 ms with 3000 units, was ~94 ms). Not checked by the owner yet.
+- 2026-11-29: **3D prototype** on `feature/3d-prototype` (branched from `feature/castle-pieces`; 2D kept). Renderer
+  Forward+ on this branch. Same simulation, new view layer in `scripts/view3d/` + `field_test_3d.tscn`.
+  FPS measured on the owner's PC (RTX 5080, debug build, off-screen window, `--fpsbench`, units spread along the
+  route, ~130 of them soldiers on walls/towers; "whole map" / "close" view):
+
+  | Units | 3D 1600x900 | 3D 3840x2160 (GPU ms) | 2D same branch 3840x2160 (GPU ms) | Logic ms |
+  |------:|------------:|----------------------:|----------------------------------:|---------:|
+  | 2000  | 439 / 409   | 436 / 407 (0.5-0.8)   | 418 / 404 (0.06)                  | ~1.9     |
+  | 5000  | 190 / 183   | 191 / 181 (0.7-0.9)   | 189 / 185 (0.07)                  | ~4.8     |
+  | 8000  | 119 / 118   | 119 / 117 (0.8-1.05)  | 120 / 119 (0.08)                  | ~7.7     |
+
+  3D costs ~0.1 ms CPU and ~1 ms GPU at 4K; fps is the same as 2D because the GDScript battle logic is ~90 % of the
+  frame. Unit count limit is unchanged by 3D. Not checked by the owner yet.
+
+## To-do list
+The later list lives in `docs/todo.md` (ideas and tasks not yet decided). Add to it when the owner asks; move items to
+`docs/design.md` when decided.

@@ -10,6 +10,8 @@ var length_id := "normal"
 var autotest := false
 var autotest_nights := 3
 var shot_dir := ""        # --shot=<mappe>: ta skjermbilder og avslutt (se battle.gd)
+var fps_bench := false    # --fpsbench: mål bilder per sekund med 2000/5000/8000 enheter (feltestene)
+var win_size := Vector2i(1600, 900)   # --size=BxH: vindusstørrelse for testverktøyene (f.eks. 3840x2160)
 
 
 func _ready() -> void:
@@ -18,9 +20,15 @@ func _ready() -> void:
 			autotest = true
 		elif arg.begins_with("--nights="):
 			autotest_nights = maxi(1, int(arg.get_slice("=", 1)))
+		elif arg.begins_with("--size="):
+			var wh := arg.get_slice("=", 1).split("x")
+			if wh.size() == 2:
+				win_size = Vector2i(int(wh[0]), int(wh[1]))
+		elif arg == "--fpsbench":
+			fps_bench = true
 		elif arg.begins_with("--shot="):
 			shot_dir = arg.get_slice("=", 1)
-	if shot_dir != "":
+	if shot_dir != "" or fps_bench:
 		dev_tool_setup()
 
 
@@ -36,4 +44,4 @@ func dev_tool_setup() -> void:
 	var w := get_window()
 	w.set_flag(Window.FLAG_NO_FOCUS, true)
 	w.position = Vector2i(-30000, -30000)
-	w.size = Vector2i(1600, 900)
+	w.size = win_size

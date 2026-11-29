@@ -69,6 +69,25 @@ med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000
 - Bygg en liten borg øverst på rampen: mur, tårn inntil muren, trapp innenfra. Tårnene skyter når horden kommer nær.
 - Legg en trapp på **utsiden** av en mur: vandrerne går opp trappa, bortover murgangen og inn. Det er meningen.
 - Det skal ikke hakke når du bygger eller når noe knuses (veikartene regnes ut litt per bilde i bakgrunnen).
+## 3D-prototype (Field test 3D) – bare på grenen feature/3d-prototype
+Samme slagmark og samme simulering som Field test, men tegnet i 3D. 2D-versjonen er der fortsatt (Field test).
+Start: F5 → **Field test 3D (dev)**.
+
+**Nytt i 3D:**
+- Bakken er en 3D-modell med ekte klipper, kløfter og ramper. Farge per høyde: grønn dal, oliven, lys sand øverst.
+- Palisade, steinmur med murgang og tinder, trapp, port og tårn (to nivåer høyt) i 3D.
+- **K**: setter soldater (plassholdere, står i ro) på murgangene, tårntoppene og foran borgen. De står oppå muren.
+- **N**: natt / dag. Om natta: mørkt, blått måneskinn og fakler ved borgen, tårnene og portene.
+- **Q / E**: roter kameraet. WASD / kant / midtre mus: flytt. Hjulet: zoom (nært = flatere vinkel).
+- Bygging, riving og porter virker som i 2D (Z X C V B, dra, høyreklikk, klikk på port). Musa treffer
+  toppen av det du ser (murtopp, tårn, palisade).
+- Mangler foreløpig i 3D: veikart-visningen (F) og minikart.
+
+**Se etter:**
+- Liker du 3D-stilen bedre enn 2D? Leses horden og hæren når du zoomer helt ut?
+- Er klippene og høyden tydelige nok? Er murene for høye eller lave i forhold til soldatene?
+- Natt: for mørkt, for lyst?
+
 ## Det jeg vil vite fra deg
 - Føles det riktig å bygge og flytte regimenter? Noe som er tungvint?
 - Er nettene for lange, for lette eller for vanskelige? (Min automatiske test med et enkelt forsvar klarer 8 av 10.)
@@ -80,3 +99,6 @@ med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000
 - Skjermbilder (vinduet utenfor skjermen): `powershell -File tools\run.ps1 battle --autotest --shot=<mappe>`
 - Feltest uten vindu: `powershell -File tools\run.ps1 field_test -Headless --autotest`
 - Skjermbilder av testkartet (langt unna og nært): `powershell -File tools\run.ps1 field_test --shot=<mappe>`
+- 3D: skjermbilder + sjekk av museklikk: `powershell -File tools\run.ps1 field_test_3d --shot=<mappe>`
+- Bilder per sekund med 2000/5000/8000 enheter: `powershell -File tools\run.ps1 field_test_3d --fpsbench --size=3840x2160`
+  (og `field_test --fpsbench` for 2D)

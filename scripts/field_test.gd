@@ -115,6 +115,9 @@ func _ready() -> void:
 	if Session.shot_dir != "":
 		cam.input_enabled = false
 		_shot_run()
+	elif Session.fps_bench:
+		cam.input_enabled = false
+		_fps_bench()
 	elif Session.autotest:
 		cam.input_enabled = false
 		_bench_run()
@@ -541,6 +544,51 @@ func _shot_run() -> void:
 	print("SHOTS: units %d, killed %d, walls broken %d, reached keep %d, logic avg %.2f ms, route rebuild %.1f ms" % [
 		eng.count, eng.kills, t.walls_broken, eng.reached, _logic_ms, rebuild_ms])
 	print("SHOTS saved to " + Session.shot_dir)
+	get_tree().quit(0)
+
+
+# --fpsbench: ekte bilder per sekund med 2000, 5000 og 8000 enheter (som 3D-testen, til sammenligning).
+func _fps_bench() -> void:
+	var vp := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(vp, true)
+	for m in 10:
+		await get_tree().process_frame
+	_build_demo_castle()
+	_sync_fields = true
+	_update_fields()
+	_sync_fields = false
+	var route := PackedInt32Array()
+	for c in t.cells:
+		if walkers.dist[c] < 1000000 and c % t.gw >= 48 and t.spawn[c] == 0 and t.keep[c] == 0 and t.chasm[c] == 0:
+			route.append(c)
+	print("FPSBENCH 2D: window %s" % str(get_window().size))
+	for n in [2000, 5000, 8000]:
+		target_units = n
+		while eng.count < n:
+			var c := route[_rng.randi() % route.size()]
+			var k := UnitEngine.K_BREAKER if _rng.randf() < BREAKER_SHARE else UnitEngine.K_WALKER
+			eng.spawn(k, (Vector2(c % t.gw, c / t.gw) + Vector2(_rng.randf(), _rng.randf())) * Terrain.TILE)
+		for view in 2:
+			if view == 0:
+				cam.fit_all()
+			else:
+				cam.look_at_point(Vector2(60, 47) * Terrain.TILE, 1.3)
+			var t0 := Time.get_ticks_usec()
+			while (Time.get_ticks_usec() - t0) < 2000000:
+				await get_tree().process_frame
+			var frames := 0
+			var cpu := 0.0
+			var gpu := 0.0
+			t0 = Time.get_ticks_usec()
+			while (Time.get_ticks_usec() - t0) < 5000000:
+				await get_tree().process_frame
+				frames += 1
+				cpu += RenderingServer.viewport_get_measured_render_time_cpu(vp)
+				gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+			var el := (Time.get_ticks_usec() - t0) / 1e6
+			print("FPSBENCH 2D %d units (%s): %.0f fps, frame %.2f ms, logic %.2f ms, render cpu %.2f ms, gpu %.2f ms" % [
+				eng.count, "whole map" if view == 0 else "close", frames / el, el * 1000.0 / frames, _logic_ms, cpu / frames, gpu / frames])
+	print("FPSBENCH DONE")
 	get_tree().quit(0)
 
 
