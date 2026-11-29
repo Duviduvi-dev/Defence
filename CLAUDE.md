@@ -35,7 +35,13 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
 - Real test (10 nights, no window): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\run.ps1 battle -Headless --autotest --nights=10`.
   Prints one `NIGHT` line per night (horde size, kills, losses, keep hp, logic ms avg/peak) and `AUTOTEST END/DONE`.
 - Screenshots (window off-screen, never covers his screen): `tools\run.ps1 battle --autotest --shot=<folder>`
-  (prepare, night close, night far, dawn) and `tools\run.ps1 main --shot=<folder>` (menu). Look at them after UI changes.
+  (prepare, night close, night east of the keep, night far, dawn) and `tools\run.ps1 main --shot=<folder>` (menu).
+  Look at them after UI changes.
+- Field test (battlefield foundation): `tools\run.ps1 field_test -Headless --autotest` (3 min game time, wall over the
+  ramp at 100 s; prints `FIELD` lines + `FIELD DONE` with logic ms) and `tools\run.ps1 field_test --shot=<folder>`
+  (overview, bridge, ramp, mound, walled walker/breaker field, crowd, breach).
+- Every MultiMesh that draws units needs `custom_aabb` covering the whole map, or Godot hides all units when their
+  first position is off-screen (bug found 2026-11-29).
 
 ## Decisions so far
 - Own world, **not** part of The Hunter's Road universe (ironwood-siege). Do not reuse its names or lore.
@@ -57,8 +63,9 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - **Never one node per unit.** Units are rows in packed arrays (`PackedVector2Array`, `PackedFloat32Array`, ...).
 - Draw all units with one `MultiMesh` (2D buffer: 8 floats transform + 4 floats colour per instance; write the
   buffer directly, never `set_instance_*` per unit).
-- Pathing: one shared flow field for the horde (weighted Dijkstra from the keep), rebuilt only when walls change;
-  regiments get one BFS each per move order. No per-unit pathfinding.
+- Pathing: shared flow fields for the horde (weighted Dijkstra from the keep), rebuilt only when walls change:
+  walker field (walls solid) + breaker field (walls cost by hp). Regiments get one BFS each per move order.
+  No per-unit pathfinding.
 - Neighbour lookups: grid hash rebuilt per frame (counting sort), one per team.
 - Spread expensive work over frames (retarget every N frames, staggered by index).
 - Battle tick: each unit's logic runs at 30 Hz (`TICK_GROUPS = 2`: half the units per frame, dt doubled; hash rebuilt
@@ -93,6 +100,32 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - `stress_test.tscn` + `scripts/stress_test.gd`: phase 0 stress test (from the menu; Esc returns to menu). Auto-ramps
   units from 2000 (+1000 per ~7 s) while fps >= 57, then shows "RESULT: about N units at 60 fps". VSync is off in
   `project.godot` so fps shows real headroom.
+- **Battlefield foundation** (branch `feature/battlefield-foundation`, milestone 1 steps 1-3; the old `battle.gd` /
+  `BattleSim` still use the flat milestone-1 code until the battle is moved onto these):
+  - `scripts/engine/terrain.gd` (`Terrain`): 24 px grid with `height` (0/1/2), `chasm`, `ramp` (1 + uphill dir),
+    `keep`, `spawn`, `wall` (hp). Loaded from map JSON: `size`, `base_height`, `layers` (height rects, `chasm` rects,
+    then `ramp` rects with `up` e/s/w/n; ramp height = cell beyond its top edge - 1), `keep`, `spawns`, `test_wall`,
+    `wall_hp`. `links` = 8-bit mask per cell of legal terrain steps (same height, or one level via a ramp pointing
+    that way; diagonals only on flat 2x2). `can_move(a, b)` adds walls. `set_wall`, `damage_wall` set `walls_changed`.
+  - `scripts/engine/flow_field.gd` (`FlowField`): Dial bucket-queue Dijkstra from the keep, 10/14 step cost. Modes
+    WALKER (walls solid; enclosed regions lead to the wall cells nearest the keep by NO_WALL distance, spread up to
+    10 cells with a small extra cost: `crowd_cells/crowd_walls/crowd_best`), BREAKER (walls cost 1 + hp/20),
+    NO_WALL (built once). Outputs `dist`, smooth `dir`, `next`. Full rebuild of both ~80-130 ms on the 240x100 test
+    map, only when a wall is **built** (while dragging it waits for mouse release). A wall that **disappears**
+    (broken or removed, `Terrain.opened`) only lowers distances: `wall_removed(c)` + `update_step(budget)` spread it
+    with a min-heap, `FIELD_BUDGET` 600 cells per frame per field, directions recomputed only around changed cells,
+    `_finish_crowd` drops crowd points that now reach the keep (`needs_full` if a crowd wall vanished but the region
+    is still closed). Max ~8-10 ms in one frame instead of a ~110 ms stutter.
+  - `scripts/engine/unit_engine.gd` (`UnitEngine`): packed arrays, free list, `ubuf` for one MultiMesh, counting-sort
+    hash per team (`HASH_CELL` 40), TICK_GROUPS 2, separation, density slowdown (`CROWD_CAP`: walkers slow when the
+    hash cell ahead is full, so crowds queue backwards), breakers hit the wall in `next`, `find_nearest` for later
+    combat, `evict_from_walls`. Kinds: walker, breaker (consts at the top).
+  - `scripts/engine/battle_camera.gd` (`BattleCamera`): WASD/arrows/edge/middle drag, wheel zoom to cursor,
+    clamped to the map, works while paused. `scripts/engine/terrain_view.gd` (`TerrainView`): ground drawn once
+    (lighter tops per height, rock faces on south edges, east shadows, rim lights, ramp steps, ravines), walls on change.
+  - `field_test.tscn` + `scripts/field_test.gd`: test scene on `data/maps/valley_test.json` (menu: "Field test (dev)").
+    3000 horde (4 % breakers) stream from the east spawn, reaching the keep respawns them. Wall paint/remove, G = wall
+    across the ramp, F = field overlay, PgUp/PgDn units, fps/logic HUD, `--autotest` bench and `--shot` screenshots.
 - `tools/run.ps1`: runs a scene in the background (off-screen window or `-Headless`, log printed, timeout).
 - `LES-MEG.md`: the owner's readme in Norwegian (keep it updated when features change).
 
@@ -121,3 +154,7 @@ The game lives or dies on unit count (target: several thousand units fighting at
   minimap, pause, 1x/2x/3x. Autotest (simple ring defence, no player skill) survives 8 of 10 nights; logic 2.2 ms
   avg / 7 ms peak at ~1400 horde. Nights take ~130-160 game seconds (long walk from the east edge).
   Not checked by the owner yet: feel, balance, controls.
+- 2026-11-29: owner reported no units visible: MultiMesh culling (fixed with `custom_aabb`). Design changed to elevation,
+  redirecting walls and two flow fields. Battlefield foundation built on `feature/battlefield-foundation`: 3000 horde
+  units ~3.5-4 ms logic (debug, headless), walkers crowd along a closed wall and queue down the ramp, breakers break
+  the wall at the cheapest point, then the horde pours through. Not checked by the owner yet.

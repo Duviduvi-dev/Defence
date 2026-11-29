@@ -1,0 +1,32 @@
+{
+	"name": "Valley test",
+	"desc": "Test map for the battlefield foundation: a long valley from the east, a ravine with one bridge, a mound with ramps, and a ramp up to the keep's plateau.",
+	"size": [240, 100],
+	"base_height": 2,
+	"wall_hp": 300,
+	"layers": [
+		{"note": "plateau with the keep", "rect": [0, 20, 40, 60], "height": 1},
+		{"note": "the valley", "rect": [40, 30, 200, 36], "height": 0},
+		{"note": "bays in the valley side", "rect": [60, 25, 12, 5], "height": 0},
+		{"rect": [96, 26, 10, 4], "height": 0},
+		{"rect": [178, 66, 16, 5], "height": 0},
+		{"note": "high ground pushing into the valley", "rect": [150, 30, 18, 13], "height": 2},
+		{"rect": [100, 52, 18, 14], "height": 2},
+		{"rect": [140, 59, 9, 7], "height": 2},
+		{"rect": [204, 30, 12, 5], "height": 2},
+		{"note": "mound you can walk over by its two ramps", "rect": [70, 37, 14, 10], "height": 1},
+		{"note": "ravine across the valley, bridge at y 44-49", "chasm": [119, 24, 5, 9]},
+		{"chasm": [120, 33, 5, 6]},
+		{"chasm": [121, 39, 4, 5]},
+		{"chasm": [121, 50, 4, 5]},
+		{"chasm": [120, 55, 5, 6]},
+		{"chasm": [118, 61, 6, 9]},
+		{"note": "main ramp from the valley up to the plateau", "ramp": [40, 44, 5, 8], "up": "w"},
+		{"note": "ramps over the mound", "ramp": [67, 40, 3, 4], "up": "e"},
+		{"ramp": [84, 40, 3, 4], "up": "w"},
+		{"note": "ramp from the plateau up onto the high ground", "ramp": [16, 20, 6, 3], "up": "n"}
+	],
+	"keep": [8, 44, 8, 8],
+	"spawns": [[232, 31, 8, 34]],
+	"test_wall": [39, 44, 1, 8]
+}
