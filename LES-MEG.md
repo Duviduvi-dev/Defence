@@ -37,6 +37,32 @@ Horden går rundt murene hvis den finner en åpning, og slår seg gjennom hvis v
 - Minikartet nede til høyre: klikk eller dra for å hoppe dit.
 - **Space**: pause. **1 / 2 / 3**: fart 1x / 2x / 3x. **Esc**: pausemeny (Resume / Main menu).
 
+## Grunnmuren for slagmarken (testgren `feature/battlefield-foundation`)
+Dette er nytt grunnlag for slaget med **høyde**: bakke, forhøyning og høyt terreng, klipper og kløfter som horden
+ikke kommer over, og ramper som kobler nivåene. Det gamle slaget (Thornwick Ford) bruker fortsatt det flate kartet;
+det flyttes over til dette i neste steg.
+
+**Starte:** F5 → hovedmenyen → **Field test (dev)**. Kartet er en lang dal fra øst, en kløft med én bru, en haug
+med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000 fiender kommer fra østenden
+(lilla = vandrere, rosa = murbrytere). Når de når borgen, kommer de inn igjen i øst.
+
+**Taster:**
+- **WASD** / piltaster / musa mot kanten / hold midtre museknapp: flytt kameraet. **Hjulet**: zoom (holdes innenfor kartet).
+- **Space**: pause. **1 / 2 / 3**: fart. Dalen er lang, så bruk 3x for å se dem komme fram.
+- **Venstre museknapp (dra)**: bygg murbiter. **Høyre (dra)**: riv. Veikartene bygges på nytt når du slipper knappen.
+- **G**: mur over toppen av rampen av/på (stenger borgen helt inne). **R**: riv alle murer.
+- **F**: vis veikartet: av / vandrere (blå piler) / murbrytere (oransje piler).
+- **Pg Up / Pg Down**: flere / færre fiender (500 om gangen). **Esc**: tilbake til menyen.
+
+**Se etter:**
+- Leses høyden? Høyere = lysere, mørk klippevegg på sørsiden, skygge mot øst. Kløfta er svart.
+- Går horden gjennom dalen, over brua og opp rampen, aldri utfor eller opp klipper?
+- Trykk **G** og vent: vandrerne stiller seg langs muren nærmest borgen og køen bygger seg nedover rampen (de slår
+  aldri på muren). Murbryterne går rett på det billigste stedet og slår hull. Da strømmer resten gjennom.
+- Bygg en mur over brua: vandrerne samler seg ved brua, murbryterne slår seg gjennom der.
+- Teksten øverst viser bilder per sekund (FPS), hvor lang tid logikken tar, og hvor lenge veikartene brukte på å bygges.
+  Å bygge veikartene tar rundt 0,1 sekund, så det kan hakke litt når du slipper museknappen. Det fikser jeg senere.
+
 ## Det jeg vil vite fra deg
 - Føles det riktig å bygge og flytte regimenter? Noe som er tungvint?
 - Er nettene for lange, for lette eller for vanskelige? (Min automatiske test med et enkelt forsvar klarer 8 av 10.)
@@ -46,3 +72,5 @@ Horden går rundt murene hvis den finner en åpning, og slår seg gjennom hvis v
 - Feilsjekk: `Godot --headless --path . --editor --quit --log-file <fil>`
 - 10 netter uten vindu: `powershell -File tools\run.ps1 battle -Headless --autotest --nights=10`
 - Skjermbilder (vinduet utenfor skjermen): `powershell -File tools\run.ps1 battle --autotest --shot=<mappe>`
+- Feltest uten vindu: `powershell -File tools\run.ps1 field_test -Headless --autotest`
+- Skjermbilder av testkartet (langt unna og nært): `powershell -File tools\run.ps1 field_test --shot=<mappe>`

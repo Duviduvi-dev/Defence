@@ -48,6 +48,7 @@ func _ready() -> void:
 	_pick_length(Session.length_id)
 
 	v.add_child(_button("Start battle", func() -> void: get_tree().change_scene_to_file("res://battle.tscn")))
+	v.add_child(_button("Field test (dev)", func() -> void: get_tree().change_scene_to_file("res://field_test.tscn")))
 	v.add_child(_button("Stress test", func() -> void: get_tree().change_scene_to_file("res://stress_test.tscn")))
 	v.add_child(_button("Credits", func() -> void: _credits.visible = true))
 	v.add_child(_button("Quit", func() -> void: get_tree().quit()))
