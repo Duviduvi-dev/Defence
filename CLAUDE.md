@@ -25,7 +25,7 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
 - Repo: this folder only (not `C:\Dev`), branch `main` = prod, feature branches = test.
 - Git is not on PATH. Use GitHub Desktop's copy: `$env:LOCALAPPDATA\GitHubDesktop\app-3.6.11\resources\app\git\cmd\git.exe`
   (the version folder changes when GitHub Desktop updates; search for `git.exe` under `GitHubDesktop` if it moves).
-- Remote: private GitHub repo under `Duviduvi-dev` (see "Status" for whether it exists yet). Pushing uses Git
+- Remote: `origin` = https://github.com/Duviduvi-dev/Defence (private). Pushing uses Git
   Credential Manager; set `$env:GCM_INTERACTIVE = "always"` so its sign-in window can appear.
 
 ### Checking for errors
