@@ -5,6 +5,7 @@ extends Node2D
 ## Panelet til høyre (LabPanel) har alle verdiene; endringer virker med en gang.
 ##
 ## Taster: Space pause, . (punktum) = ett steg, Q = spawn-verktøy, Z X C V B = bygg, høyre dra = riv,
+## Feller: T = felleverktøy / neste felle (Shift+T forrige), E = snu fella, Y = reparer feller.
 ## WASD/kant/midtre mus = kamera, hjul = zoom, Esc = menyen.
 
 const FIELD_BUDGET := 600
@@ -15,6 +16,8 @@ const TOOLS := [T_SPAWN, Terrain.P_PALISADE, Terrain.P_STONE, Terrain.P_STAIRS, 
 const TOOL_KEYS := [KEY_Q, KEY_Z, KEY_X, KEY_C, KEY_V, KEY_B]
 const TOOL_KEY_NAMES := ["Q", "Z", "X", "C", "V", "B"]
 const SPEEDS := [0.25, 0.5, 1.0, 2.0, 3.0, 4.0]
+const T_TRAP := -2
+const DIR_NAMES := ["east", "south", "west", "north"]
 
 var t: Terrain
 var no_wall: FlowField
@@ -22,9 +25,14 @@ var walkers: FlowField
 var breakers: FlowField
 var eng: UnitEngine
 var towers: Towers
+var traps: Traps
 var view: TerrainView
+var trap_view: TrapView
 var cam: BattleCamera
 var panel: LabPanel
+var trap_pick := 0
+var trap_dir := 0
+var _trap_buttons: Array[Button] = []
 
 var paused := false
 var speed := 1.0
@@ -68,11 +76,15 @@ func _ready() -> void:
 	breakers.build()
 	eng = UnitEngine.new(t, walkers, breakers)
 	towers = Towers.new(t, eng)
+	traps = Traps.new(t, eng)
 	wave_id = WavePlan.wave_id_for_map(Session.lab_map)
 
 	view = TerrainView.new()
 	add_child(view)
 	view.setup(t)
+	trap_view = TrapView.new()
+	add_child(trap_view)
+	trap_view.setup(traps)
 	var world_box := AABB(Vector3(-100, -100, -1), Vector3(t.world_size.x + 200, t.world_size.y + 200, 2))
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1, 1)
@@ -185,6 +197,17 @@ func _build_ui() -> void:
 		r2.add_child(b)
 		_tool_buttons.append(b)
 
+	# Rad 2b: feller (én knapp per felletype i data/traps/)
+	var r2b := HBoxContainer.new()
+	r2b.add_theme_constant_override("separation", 3)
+	left.add_child(r2b)
+	r2b.add_child(_label("TRAPS [T]"))
+	for d in traps.def_count:
+		var b := _button(traps.d_label[d], func() -> void: _pick_trap(d))
+		b.toggle_mode = true
+		r2b.add_child(b)
+		_trap_buttons.append(b)
+
 	# Rad 3: spawner
 	var r3 := HBoxContainer.new()
 	r3.add_theme_constant_override("separation", 4)
@@ -227,14 +250,18 @@ func _build_ui() -> void:
 		eng.clear_team(1)
 		_wave_left = 0))
 	r4.add_child(_button("Clear soldiers", func() -> void: eng.clear_team(0)))
-	r4.add_child(_button("Clear stats", func() -> void: eng.reset_stats()))
+	r4.add_child(_button("Clear stats", func() -> void:
+		eng.reset_stats()
+		traps.reset_stats()))
 	r4.add_child(_button("Remove pieces", _remove_all_pieces))
+	r4.add_child(_button("Repair traps [Y]", func() -> void: traps.repair_all()))
+	r4.add_child(_button("Remove traps", func() -> void: traps.clear()))
 
 	_stats = Label.new()
 	_stats.anchor_top = 1.0
 	_stats.anchor_bottom = 1.0
 	_stats.offset_left = 10
-	_stats.offset_top = -190
+	_stats.offset_top = -280
 	_stats.offset_bottom = -8
 	_stats.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	_stats.add_theme_font_size_override("font_size", 12)
@@ -268,6 +295,19 @@ func _set_tool(kind: int) -> void:
 	tool = kind
 	for m in TOOLS.size():
 		_tool_buttons[m].set_pressed_no_signal(TOOLS[m] == kind)
+	for d in _trap_buttons.size():
+		_trap_buttons[d].set_pressed_no_signal(kind == T_TRAP and d == trap_pick)
+
+
+func _pick_trap(d: int) -> void:
+	trap_pick = clampi(d, 0, traps.def_count - 1)
+	_set_tool(T_TRAP)
+
+
+func _trap_anchor(wp: Vector2) -> int:
+	if traps.d_size[trap_pick] == 2 and traps.d_wall[trap_pick] == 0:
+		return t.cell_at(wp - Vector2(Terrain.TILE, Terrain.TILE) * 0.5)
+	return t.cell_at(wp)
 
 
 func _toggle_pause() -> void:
@@ -292,6 +332,7 @@ func _sim_step(dt: float) -> void:
 	_wave_tick(dt)
 	eng.step(dt)
 	towers.step(dt)
+	traps.step(dt)
 	_logic_ms = lerpf(_logic_ms, (Time.get_ticks_usec() - t0) / 1000.0, 0.05)
 
 
@@ -422,6 +463,22 @@ func _update_stats() -> void:
 	var left := maxf(keep_hp - eng.keep_damage, 0.0)
 	lines.append("Keep %d / %d hp (%d reached it)%s    Walls broken %d" % [
 		roundi(left), roundi(keep_hp), eng.reached, "  KEEP FELL" if left <= 0.0 else "", t.walls_broken])
+	if traps.count > 0:
+		var tp: Array[String] = []
+		for s in traps.stats_by_def():
+			var sd: Dictionary = s
+			tp.append("%s x%d: fired %d, kills %d, dmg %d%s" % [sd["label"], sd["built"], sd["fires"], sd["kills"],
+					roundi(float(sd["damage"])), (", %d worn out" % sd["worn"]) if int(sd["worn"]) > 0 else ""])
+		lines.append("Traps: " + ";  ".join(tp))
+		lines.append("  Multi-kills %d (+%d silver), smashed by heavy %d, pit falls %d (%d thrown in), tar lit %d, fire spread %d, thrown into ravines %d" % [
+			traps.multi_kills, roundi(traps.silver_bonus), traps.smashed, traps.pit_falls, traps.pit_falls_thrown,
+			traps.tar_lit, eng.burn_spread, eng.falls])
+		var sp: Array[String] = []
+		for st in UnitEngine.ST_COUNT:
+			sp.append("%s %d" % [UnitEngine.ST_NAMES[st], eng.status_total(st)])
+		lines.append("  Statuses given: " + ", ".join(sp))
+	if tool == T_TRAP:
+		lines.append("Building: %s, facing %s" % [traps.d_label[trap_pick], DIR_NAMES[trap_dir]])
 	if _wave_left > 0:
 		lines.append("Wave %d arriving: %d to come" % [_wave_no, _wave_left])
 	_stats.text = "\n".join(lines)
@@ -436,7 +493,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var c := t.cell_at(wp)
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				if tool == T_SPAWN:
+				if tool == T_TRAP:
+					traps.place(trap_pick, _trap_anchor(wp), trap_dir)
+				elif tool == T_SPAWN:
 					_drag = 2
 					_spawn_timer = 0.2
 					_spawn_at(wp)
@@ -473,6 +532,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_set_tool(TOOLS[ti])
 		return
 	match key.keycode:
+		KEY_T:
+			if tool != T_TRAP:
+				_pick_trap(trap_pick)
+			else:
+				_pick_trap((trap_pick + (traps.def_count - 1 if key.shift_pressed else 1)) % traps.def_count)
+		KEY_E:
+			trap_dir = (trap_dir + 1) % 4
+		KEY_Y:
+			traps.repair_all()
 		KEY_SPACE:
 			_toggle_pause()
 		KEY_PERIOD:
@@ -512,9 +580,9 @@ func _remove_at(c: int) -> void:
 		var steps := int(a.distance_to(b) / (Terrain.TILE * 0.5)) + 1
 		for s in steps:
 			var q := t.cell_at(a.lerp(b, float(s) / steps))
-			if t.piece[q] != Terrain.P_NONE:
+			if not traps.remove_at(q) and t.piece[q] != Terrain.P_NONE:
 				t.remove_piece(q)
-	if t.piece[c] != Terrain.P_NONE:
+	if not traps.remove_at(c) and t.piece[c] != Terrain.P_NONE:
 		t.remove_piece(c)
 	_last_remove = c
 
@@ -545,6 +613,9 @@ func _draw_overlay() -> void:
 					ok_col if t.can_place(tool, q) >= 0 else bad_col)
 		return
 	if _drag == -1:
+		return
+	if tool == T_TRAP:
+		trap_view.draw_preview(_overlay, trap_pick, _trap_anchor(mp), trap_dir)
 		return
 	var a := _anchor_for(tool, mp)
 	var size := Terrain.piece_size(tool)

@@ -1,0 +1,18 @@
+{
+	"id": "_rules",
+	"label": "Trap rules (all traps)",
+	"order": 100,
+	"rules": true,
+	"desc": "Rules shared by every trap: heavy smashing, throws, fire spreading and the multi-kill bonus.",
+	"values": {
+		"smash_rate": {"value": 1.5, "min": 0, "max": 5, "step": 0.05, "label": "Heavy smash rate", "unit": "/s", "desc": "Share of a floor trap's full wear a heavy enemy breaks per second it stands on it."},
+		"throw_medium": {"value": 0.5, "min": 0, "max": 1, "step": 0.05, "label": "Throw: medium", "desc": "Throw distance for medium enemies, as a share of the light distance."},
+		"throw_heavy": {"value": 0.15, "min": 0, "max": 1, "step": 0.05, "label": "Throw: heavy", "desc": "Throw distance for heavy enemies, as a share of the light distance."},
+		"throw_speed": {"value": 240, "min": 20, "max": 1000, "step": 10, "label": "Throw speed", "unit": "px/s", "desc": "How fast thrown enemies fly."},
+		"fall_damage": {"value": 15, "min": 0, "max": 500, "step": 1, "label": "Cliff fall damage", "desc": "Damage per level when thrown off a cliff edge (into a ravine = always dead)."},
+		"spread_time": {"value": 3, "min": 0, "max": 20, "step": 0.5, "label": "Spread burning time", "unit": "s", "desc": "How long an enemy burns when fire spreads to it from a burning neighbour (only Soaked enemies catch fire)."},
+		"spread_reach": {"value": 14, "min": 2, "max": 60, "step": 1, "label": "Spread reach", "unit": "px", "desc": "How close a Soaked enemy must be to catch fire."},
+		"multi_kill_min": {"value": 5, "min": 2, "max": 50, "step": 1, "label": "Multi-kill: kills", "desc": "Kills by one trap within a second that count as a multi-kill."},
+		"multi_kill_silver": {"value": 1, "min": 0, "max": 50, "step": 0.5, "label": "Multi-kill: silver per kill", "desc": "Silver bonus per kill in a multi-kill."}
+	}
+}

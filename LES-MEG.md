@@ -90,8 +90,41 @@ Start: F5 → **Lab (dev)** (knappen finnes bare når du kjører fra Godot, ikke
 - **Save preset / Load / Delete**: lagre og hente oppsett med navn. **Reset to defaults**: alt tilbake.
 - **Store as A**, endre ting, trykk så **Showing B / Showing A** for å bytte mellom de to og sammenligne.
 - **Write to game data**: lagrer verdiene i spillets datafiler (du får spørsmål først). Da blir de nye standarder.
-- Fellene (Traps) har verdier allerede, men er ikke bygget inn i spillet ennå.
+- Fellene har egne verdier under **Traps**, også **Upgrade branch** (none / A / B) for å prøve en oppgraderingsgren,
+  og **Trap rules** (felles regler: hvor fort tunge fiender knuser feller, hvor langt de kastes, ild som sprer seg,
+  flerdrap-bonus).
 - Det gamle slaget (Start battle, Thornwick) bruker fortsatt sine egne tall til det flyttes over på den nye motoren.
+
+## Feller (første runde: 9 feller)
+Feller kan bygges i **Field test (dev)** og i **Laben**. Gratis å bygge og rive der (kostnad kommer når slaget
+flyttes over). Det gamle slaget (Thornwick) har ikke feller ennå.
+
+**Bygge:**
+- Knappene i raden **TRAPS** (over byggeknappene i Field test, under dem i Laben), eller **T** = felleverktøyet /
+  neste felle (**Shift+T** = forrige).
+- Forhåndsvisningen viser hvor fella kan stå (grønt / rødt) og området den treffer (gul strek).
+- **E** = snu fella (vippebrettet kaster den veien; murfeller velger selv siden som vender mot bakken).
+- **Høyre dra** river feller (og byggebiter). **Y** = reparer alle feller (som ved daggry).
+
+**Fellene:**
+- **Spike Field** (gulv): spyd skyter opp når noen tråkker på den.
+- **Pitfall** (gulv): lem som åpnes. Lette fiender faller og dør, middels blir holdt fast, tunge går over (og knuser den).
+- **Swinging Mace** (på steinmur): svinger en halvsirkel foran muren, skader og kaster fiendene bort fra muren.
+- **Tar Pool** (gulv, 2x2): sakker ned og tjærer (Soaked). Ild tenner den: da brenner alle i den.
+- **Fire Grate** (gulv): flammestøt når fiender er nær. Tenner tjære den treffer.
+- **Snare Net** (gulv, 2x2): kaster et nett, alle under blir holdt fast. Tunge river seg løs.
+- **Arrow Slits** (på steinmur): skyter bolter rett ut fra muren.
+- **Tipping Board** (gulv, med retning): kaster fiendene den veien pila peker. Kast dem i en grav, kløft eller tjære.
+- **Bear Trap** (gulv): biter den største fienden og holder den lenge. Den eneste gulvfella tunge fiender ikke knuser.
+
+**Fiender og vekt:** lilla **Walker** = lett, blå **Brawler** = middels (ny), rosa **Breaker** = tung.
+Tunge fiender knuser de fleste gulvfeller de går over. **Statuser** synes på fargen: brennende = oransje som blafrer,
+holdt fast = hvit, svimmel = gul, tjæret = svart, blør = rød, sakket ned = mørkere, kastet = større (i lufta).
+Utslitt felle = grå med kryss (knust av tung = mørkt kryss). Streken under fella viser slitasjen.
+
+**Prøv kombinasjonene:** tjære + ildrist, nett + mace, vippebrett inn i en grav, vippebrett mot kløfta ved brua i
+Field test, bjørnefelle + mace mot tunge. I Laben finnes kartet **Trap corridor (test)** (en lang korridor) som er
+fint å prøve feller i: bygg steinmur langs sidene først hvis du vil ha murfeller.
 
 ## Det jeg vil vite fra deg
 - Føles det riktig å bygge og flytte regimenter? Noe som er tungvint?
@@ -106,3 +139,5 @@ Start: F5 → **Lab (dev)** (knappen finnes bare når du kjører fra Godot, ikke
 - Skjermbilder av testkartet (langt unna og nært): `powershell -File tools\run.ps1 field_test --shot=<mappe>`
 - Laben, skjermbilde av hver fane + sjekk av verdisystemet (lagrer aldri noe):
   `powershell -File tools\run.ps1 lab --shot=<mappe> --size=1920x1080` (og `--size=3840x2160`)
+- Felletest (hver felle + kombinasjonene, sjekker, fart med 300 feller og 5000 fiender):
+  `powershell -File tools\run.ps1 trap_test -Headless --autotest`, skjermbilder: `tools\run.ps1 trap_test --shot=<mappe>`

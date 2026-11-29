@@ -3,16 +3,22 @@
 	"label": "Swinging Mace",
 	"order": 3,
 	"placement": "wall",
+	"behaviour": "mace",
+	"trigger": "sensor",
+	"smashable": false,
 	"size": 1,
 	"branches": ["Spiked Mace: adds Bleeding", "Twin Maces: two sweeps in a row"],
-	"desc": "Spiked ball on a chain sweeps across the corridor in front of a stone wall: damage and Thrown sideways. (Not in the game yet.)",
+	"desc": "Spiked ball on a chain, hung on a stone wall. Sweeps a half circle in front of the wall: damage, and enemies are Thrown away from the wall (into a pit or tar on the other side).",
 	"values": {
+		"branch": {"value": "none", "options": ["none", "A", "B"], "label": "Upgrade branch", "desc": "Test a branch: A = Spiked Mace (Bleeding). B = Twin Maces (not built yet)."},
 		"cost_timber": {"value": 10, "min": 0, "max": 500, "step": 1, "label": "Cost: timber", "desc": "Timber to build."},
 		"cost_stone": {"value": 15, "min": 0, "max": 500, "step": 1, "label": "Cost: stone", "desc": "Stone to build."},
 		"damage": {"value": 20, "min": 0, "max": 500, "step": 1, "label": "Damage", "desc": "Damage to each enemy hit."},
 		"cooldown": {"value": 3, "min": 0.2, "max": 30, "step": 0.1, "label": "Cooldown", "unit": "s", "desc": "Seconds between sweeps."},
-		"reach": {"value": 3, "min": 1, "max": 8, "step": 1, "label": "Reach", "unit": "cells", "desc": "How far from the wall it sweeps."},
-		"throw_dist": {"value": 2, "min": 0, "max": 8, "step": 0.5, "label": "Throw distance", "unit": "cells", "desc": "How far light enemies are thrown (heavy: much less)."},
+		"reach": {"value": 3, "min": 1, "max": 8, "step": 0.5, "label": "Reach", "unit": "cells", "desc": "How far from the wall it sweeps."},
+		"throw_dist": {"value": 2, "min": 0, "max": 8, "step": 0.5, "label": "Throw distance", "unit": "cells", "desc": "How far light enemies are thrown (medium and heavy less, see Trap rules)."},
+		"bleed_dps": {"value": 3, "min": 0, "max": 50, "step": 0.5, "label": "Bleeding per second", "desc": "Branch A: damage over time."},
+		"bleed_time": {"value": 4, "min": 0, "max": 20, "step": 0.5, "label": "Bleeding time", "unit": "s", "desc": "Branch A: how long Bleeding lasts."},
 		"wear": {"value": 60, "min": 1, "max": 500, "step": 1, "label": "Wear (uses)", "desc": "Sweeps before it is worn out."}
 	}
 }

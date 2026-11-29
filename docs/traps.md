@@ -119,3 +119,9 @@ Covers damage, control, throwing, falling and the fire combo, plus one answer to
 Collapsing Floor (first manual trap), Crusher, Pendulum Axe, Spear Wall, Slick Oil, Stake Ravine.
 Then the rest: Caltrops, Blade Spinner, Grinding Wheel, Scythe Wall, Ram Block, Flame Vent, Murder Holes,
 Oil Cauldron, Portcullis, Net Drop, Rolling Logs, Rockslide, Cut Bridge, Bait Fire.
+
+## Built so far (2026-11-29, branch `feature/traps`)
+All 9 traps of the first batch are in the new engine (field test and Lab), with wear, cooldown, heavy smashing,
+statuses and the combos tar + fire, net + mace, tipping board into a pit or ravine, bear trap + mace.
+Upgrade branches can be switched per trap in the Lab (value "Upgrade branch"); not built yet: Twin Maces,
+Ember Bed, Double Board. Not built yet: lures and "enemies learn to avoid a trap type".

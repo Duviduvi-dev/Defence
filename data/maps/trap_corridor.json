@@ -1,0 +1,12 @@
+{
+	"name": "Trap corridor (test)",
+	"desc": "Test map for traps: one long flat corridor between cliffs, the keep at the west end, a small ravine notch at x 50-51 on the south side. The trap test builds stone walls along both sides.",
+	"size": [90, 30],
+	"base_height": 2,
+	"layers": [
+		{"note": "the corridor", "rect": [0, 11, 90, 8], "height": 0},
+		{"note": "ravine notch for throw tests", "chasm": [50, 17, 2, 1]}
+	],
+	"keep": [1, 12, 4, 6],
+	"spawns": [[85, 12, 4, 6]]
+}

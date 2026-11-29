@@ -5,7 +5,9 @@ extends Node2D
 ##
 ## Bygg: Z palisade, X steinmur, C trapp, V port, B bueskyttertårn (eller knappene nede).
 ## Venstre dra = bygg en rett linje (palisade/mur), venstreklikk = trapp/port/tårn, klikk på en port = åpne/lukk.
-## Høyre dra = riv. G = steinmur over rampen av/på, R = riv alt. F = vis veikart (av / vandrere / murbrytere).
+## Høyre dra = riv (feller også). G = steinmur over rampen av/på, R = riv alt. F = vis veikart (av / vandrere / murbrytere).
+## Feller: T = felleverktøy / neste felle (Shift+T forrige), E = snu retning, Y = reparer alle (som ved daggry),
+## eller knappene i raden over. Gratis å bygge og rive her.
 ## Space = pause, 1/2/3 = fart, Pg Up/Pg Down = flere/færre enheter, Esc = menyen.
 
 const MAP_PATH := "res://data/maps/valley_test.json"
@@ -17,6 +19,8 @@ const BUILD_MS := 3.0               # millisekunder per bilde per veikart til fu
 const TOOLS := [Terrain.P_PALISADE, Terrain.P_STONE, Terrain.P_STAIRS, Terrain.P_GATE, Terrain.P_TOWER]
 const TOOL_KEYS := [KEY_Z, KEY_X, KEY_C, KEY_V, KEY_B]
 const TOOL_KEY_NAMES := ["Z", "X", "C", "V", "B"]
+const T_TRAP := -2
+const DIR_NAMES := ["east", "south", "west", "north"]
 
 var t: Terrain
 var no_wall: FlowField
@@ -24,8 +28,13 @@ var walkers: FlowField
 var breakers: FlowField
 var eng: UnitEngine
 var towers: Towers
+var traps: Traps
 var view: TerrainView
+var trap_view: TrapView
 var cam: BattleCamera
+var trap_pick := 0
+var trap_dir := 0
+var _trap_buttons: Array[Button] = []
 
 var target_units := 3000
 var speed := 1
@@ -67,10 +76,14 @@ func _ready() -> void:
 	rebuild_ms = walkers.build_ms + breakers.build_ms
 	eng = UnitEngine.new(t, walkers, breakers)
 	towers = Towers.new(t, eng)
+	traps = Traps.new(t, eng)
 
 	view = TerrainView.new()
 	add_child(view)
 	view.setup(t)
+	trap_view = TrapView.new()
+	add_child(trap_view)
+	trap_view.setup(traps)
 
 	var world_box := AABB(Vector3(-100, -100, -1), Vector3(t.world_size.x + 200, t.world_size.y + 200, 2))
 	var quad := QuadMesh.new()
@@ -153,6 +166,36 @@ func _build_ui() -> void:
 	hint.add_theme_color_override("font_outline_color", Color.BLACK)
 	hint.add_theme_constant_override("outline_size", 4)
 	bar.add_child(hint)
+	# Feller: én knapp per felletype (fra data/traps/)
+	var tbar := HBoxContainer.new()
+	tbar.anchor_top = 1.0
+	tbar.anchor_bottom = 1.0
+	tbar.offset_left = 10
+	tbar.offset_top = -84
+	tbar.offset_bottom = -52
+	tbar.add_theme_constant_override("separation", 4)
+	layer.add_child(tbar)
+	var tl := Label.new()
+	tl.text = "TRAPS [T]"
+	tl.add_theme_font_size_override("font_size", 14)
+	tl.add_theme_color_override("font_outline_color", Color.BLACK)
+	tl.add_theme_constant_override("outline_size", 4)
+	tbar.add_child(tl)
+	for d in traps.def_count:
+		var b := Button.new()
+		b.text = traps.d_label[d]
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 13)
+		b.pressed.connect(func() -> void: _pick_trap(d))
+		tbar.add_child(b)
+		_trap_buttons.append(b)
+	var rb := Button.new()
+	rb.text = "Repair all [Y]"
+	rb.focus_mode = Control.FOCUS_NONE
+	rb.add_theme_font_size_override("font_size", 13)
+	rb.pressed.connect(func() -> void: traps.repair_all())
+	tbar.add_child(rb)
 	_set_tool(tool)
 
 
@@ -160,6 +203,20 @@ func _set_tool(kind: int) -> void:
 	tool = kind
 	for m in TOOLS.size():
 		_tool_buttons[m].set_pressed_no_signal(TOOLS[m] == kind)
+	for d in _trap_buttons.size():
+		_trap_buttons[d].set_pressed_no_signal(kind == T_TRAP and d == trap_pick)
+
+
+func _pick_trap(d: int) -> void:
+	trap_pick = clampi(d, 0, traps.def_count - 1)
+	_set_tool(T_TRAP)
+
+
+# Gulvfeller på 2x2 legges med musa omtrent midt på.
+func _trap_anchor(wp: Vector2) -> int:
+	if traps.d_size[trap_pick] == 2 and traps.d_wall[trap_pick] == 0:
+		return t.cell_at(wp - Vector2(Terrain.TILE, Terrain.TILE) * 0.5)
+	return t.cell_at(wp)
 
 
 # --- Simulering ----------------------------------------------------------------------
@@ -175,6 +232,7 @@ func _sim_step(dt: float) -> void:
 		_spawn_acc = 0.0
 	eng.step(dt)
 	towers.step(dt)
+	traps.step(dt)
 	if _sync_fields:
 		_update_fields()   # testmodus: simuleringen kjører uten bilder, så oppdater per steg
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
@@ -263,8 +321,13 @@ func _update_hud() -> void:
 	var busy := "   (updating...)" if walkers.building or breakers.building else ""
 	lines.append("Route maps: rebuild %.0f ms spread over %d frames, max %.1f ms in one frame%s    Showing: %s%s" % [
 		rebuild_ms, rebuild_frames, field_frame_peak, busy, FIELD_NAMES[show_field], closed])
+	var tool_s := ""
+	if tool == T_TRAP:
+		tool_s = "    Building: %s, facing %s (E to turn)" % [traps.d_label[trap_pick], DIR_NAMES[trap_dir]]
+	lines.append("Traps %d    Trap kills %d    Multi-kills %d (+%d silver)    Smashed by heavy %d    Worn out %d%s" % [
+		traps.count, traps.kills, traps.multi_kills, roundi(traps.silver_bonus), traps.smashed, traps.worn_out, tool_s])
 	lines.append("G: stone wall across the ramp   R: remove everything   F: show route map   Space: pause   1/2/3: speed")
-	lines.append("PgUp/PgDn: units   WASD/edge/middle drag: pan   Wheel: zoom   Esc: menu")
+	lines.append("T: trap tool / next trap   E: turn trap   Y: repair traps   PgUp/PgDn: units   WASD/edge/middle drag: pan   Wheel: zoom   Esc: menu")
 	_hud.text = "\n".join(lines)
 
 
@@ -276,7 +339,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var c := t.cell_at(get_global_mouse_position())
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				if t.piece[c] == Terrain.P_GATE:
+				if tool == T_TRAP:
+					traps.place(trap_pick, _trap_anchor(get_global_mouse_position()), trap_dir)
+				elif t.piece[c] == Terrain.P_GATE:
 					t.toggle_gate(c)
 				elif tool == Terrain.P_PALISADE or tool == Terrain.P_STONE:
 					_drag = 1
@@ -307,6 +372,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_set_tool(TOOLS[ti])
 		return
 	match key.keycode:
+		KEY_T:
+			if tool != T_TRAP:
+				_pick_trap(trap_pick)
+			else:
+				_pick_trap((trap_pick + (traps.def_count - 1 if key.shift_pressed else 1)) % traps.def_count)
+		KEY_E:
+			trap_dir = (trap_dir + 1) % 4
+		KEY_Y:
+			traps.repair_all()
 		KEY_SPACE:
 			paused = not paused
 		KEY_1:
@@ -320,6 +394,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_G:
 			_toggle_test_wall()
 		KEY_R:
+			traps.clear()
 			for c in t.cells:
 				if t.piece[c] != Terrain.P_NONE:
 					t.remove_piece(c)
@@ -370,9 +445,9 @@ func _remove_at(c: int) -> void:
 		var steps := int(a.distance_to(b) / (Terrain.TILE * 0.5)) + 1
 		for s in steps:
 			var q := t.cell_at(a.lerp(b, float(s) / steps))
-			if t.piece[q] != Terrain.P_NONE:
+			if not traps.remove_at(q) and t.piece[q] != Terrain.P_NONE:
 				t.remove_piece(q)
-	if t.piece[c] != Terrain.P_NONE:
+	if not traps.remove_at(c) and t.piece[c] != Terrain.P_NONE:
 		t.remove_piece(c)
 	_last_remove = c
 
@@ -442,6 +517,9 @@ func _draw_build_preview(mp: Vector2, mc: int) -> void:
 			_overlay.draw_rect(Rect2(Vector2(q % t.gw, q / t.gw) * Terrain.TILE, Vector2.ONE * Terrain.TILE), ok_col if good else bad_col)
 		return
 	if _drag == -1:
+		return
+	if tool == T_TRAP:
+		trap_view.draw_preview(_overlay, trap_pick, _trap_anchor(mp), trap_dir)
 		return
 	if t.piece[mc] == Terrain.P_GATE:
 		_overlay.draw_rect(Rect2(Vector2(mc % t.gw, mc / t.gw) * Terrain.TILE, Vector2.ONE * Terrain.TILE), Color(1, 1, 0.5, 0.8), false, 2.0)

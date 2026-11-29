@@ -45,6 +45,11 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
 - Lab: `tools\run.ps1 lab --shot=<folder> [--size=1920x1080|3840x2160] [--labmap=res://data/maps/<map>.json]`
   screenshots every Lab tab + a search, after a 130 s demo fight; prints `LAB SHOTS` (kills, damage per source) and
   `LAB CHECK` (live change, reset, snapshot/A-B, write format round trip: expect all true and N/N). Never saves.
+- Trap test: `tools\run.ps1 trap_test -Headless --autotest` runs every trap alone and every combo in a corridor
+  (`data/maps/trap_corridor.json`, stone walls built by the test) with light/medium/heavy waves; prints one `TRAP` line
+  per case, `CHECK` lines (expect all true), `PERF` (300 traps + 5000 enemies in the valley map, logic avg/peak) and
+  `TRAP DONE N/N`. `tools\run.ps1 trap_test --shot=<folder>` saves a placement-preview shot + one shot per case mid
+  animation (no perf run). Never saves data (Lab values changed for a case are reset after it).
 - `--check-only --script` cannot see autoloads (GameData, Session): it reports false errors. Use the editor check
   plus a real run. The editor check also misses some errors (e.g. a method named `_set`): always run the scene.
 
@@ -89,8 +94,10 @@ The game lives or dies on unit count (target: several thousand units fighting at
   `GameData.num(cat, id, key)` / `GameData.flat(cat, id)`. It shows in the Lab by itself. **New enemy/soldier type:**
   add a file to `data/enemies/` or `data/soldiers/` (same keys as walker/archer); `UnitEngine` builds its kind table
   from `GameData.unit_groups()` (enemies first, by `order`; walker must stay order 1, breaker 2 for `K_WALKER/K_BREAKER`).
-  New trap: a file in `data/traps/` (read through `TrapDef`; traps are not in the game yet). New Lab tab = new
-  category in `GameData.CATEGORIES` + `TAB_LABELS`.
+  New trap: a file in `data/traps/` with plain fields `placement` (floor/wall), `behaviour` (spikes, pit, mace, tar,
+  fire, net, slits, board, bear = what the code does), `trigger` (pressure/sensor/passive), `smashable`, `size`,
+  `branches` + values (`branch` none/A/B, `cooldown`, `wear`, `damage`, ...). A new trap that reuses a behaviour needs
+  no code. Shared trap rules: `traps/_rules.json`. New Lab tab = new category in `GameData.CATEGORIES` + `TAB_LABELS`.
 - Live changes: `GameData.version` goes up on every change; `UnitEngine.sync_data()`, `Towers._sync()`,
   `Terrain.sync_data()` (piece height) and `FlowField` (breaker wall cost at each rebuild) re-read when it moves.
   Height bonus formula: `HeightRules`. Waves: `WavePlan.plan(eng, wave_id, n)` (size = base x growth^(n-1), mix from
@@ -107,6 +114,33 @@ The game lives or dies on unit count (target: several thousand units fighting at
   arrows via `Towers.shoot` with height bonus); enemies with a soldier in reach stop and hit (melee only at the same
   `eh`, ranged from below gets wall-walk cover). Stats: `dmg_src` per source (`SRC_*`), `kills_kind`, `ttk_sum`,
   `keep_damage`.
+
+## How traps work (`scripts/engine/traps.gd`, `Traps`, RefCounted, no nodes)
+- Traps are rows in packed arrays (`tr_*`, free list, `n_hi`, max 4000), like units. Defs from `data/traps/` cached
+  in `d_*` arrays, re-read on `GameData.version` (`sync_data`). `cell_trap` (cell -> floor trap) and `wall_trap`
+  (stone-wall cell -> wall trap). `can_build(def, cell, dir)` validates (floor: no chasm/ramp/piece/keep/spawn/other
+  trap, flat; wall: on `P_STONE`, facing an open lower cell, picks a valid side if the asked one is not), `place`,
+  `remove`, `remove_at`, `clear`, `repair_all` (dawn), `_validate` on `t.walls_version` change (traps under new
+  pieces / wall traps without a wall are removed). Traps never change the flow fields.
+- Every horde unit checks its cell each 30 Hz tick: `UnitEngine.step` -> `traps.on_enemy(tr, i, dt)` (pressure
+  trigger, tar slow/soak/burn, open pit, bear bite, heavy smash = wear `smash_rate x full wear` per second on
+  `smashable` traps). `Traps.step(dt)` runs every frame: cooldowns, state timers (pit open, tar lit, net, jaws), pressure
+  fire, sensor traps poll their area every 3rd frame (staggered) via `UnitEngine.query_circle/query_rect` (unit hash,
+  result in `eng.qbuf`). Wear 0 = stops (grey X; `tr_smashed` = smashed by heavy). Kills credited per trap
+  (`credit_kill`, also for ravine falls from a throw) -> multi-kill window 1 s -> `silver_bonus` (no economy yet).
+- Weight per enemy kind: `UnitEngine.k_weight` from the enemy file (`W_LIGHT/MEDIUM/HEAVY`). Enemies: walker light,
+  brawler medium (order 3), breaker heavy.
+- Statuses live in `UnitEngine` packed arrays (`s_*_t` timers, `s_any` skip flag): Slowed, Held (can fight, can't
+  walk), Soaked, Burning (DoT; every 4th tick spreads to Soaked units within `spread_reach` in its hash cell), Bleeding,
+  Stunned (nothing), Thrown (`throw_unit`: flies at `throw_speed`, distance x `throw_medium/heavy`; landing in a chasm
+  = dead, off a cliff = fall damage per level, against a wall = stops; landing on a trap cell = that trap acts).
+  `apply_status(i, st, dur, amount)`, counters `st_count[st*3+weight]`, `burn_spread`, `falls`. Status tint written to
+  the unit colour only when the mask changes (`_tint`; burning flickers, thrown units drawn 1.6x).
+- Branches: value `branch` (none/A/B) per trap, switchable in the Lab; built: spikes A/B, pit A/B, mace A, tar A/B,
+  fire A, net A/B, slits A/B, board A, bear A/B (mace B, fire B, board B are text only).
+- Drawing: `scripts/engine/trap_view.gd` (`TrapView`, one `_draw` per frame, culled to the camera) + `draw_preview()`
+  (footprint green/red + hit area) used by the field test and the Lab trap tool (T / buttons, E turn, Y repair,
+  right drag removes traps first).
 
 ## Project layout
 - `main.tscn` + `scripts/main_menu.gd`: main menu (campaign length Short/Normal/Long, Start battle, Stress test,
@@ -172,9 +206,12 @@ The game lives or dies on unit count (target: several thousand units fighting at
   - `field_test.tscn` + `scripts/field_test.gd`: test scene on `data/maps/valley_test.json` (menu: "Field test (dev)").
     3000 horde (4 % breakers) stream from the east spawn, reaching the keep respawns them. Build tools Z/X/C/V/B +
     buttons (palisade, stone wall, stairs, gate, archer tower), straight-line drag for walls, click a gate to toggle,
-    right drag removes, G = stone wall across the ramp, R = remove all, F = field overlay, PgUp/PgDn units, HUD.
+    right drag removes (traps first), G = stone wall across the ramp, R = remove all, F = field overlay, PgUp/PgDn units,
+    HUD. Traps: button row + T (next trap) / E (turn) / Y (repair all), free placement, preview from `TrapView`.
     `--autotest`: 3 min, builds a demo castle at 60 s (palisade line with gate over the valley + stone wall, 2 towers,
     stairs at the ramp top), opens the gate at 120 s, route work spread per frame like the game. `--shot`: same castle.
+  - `trap_test.tscn` + `scripts/trap_test.gd`: trap dev test on `data/maps/trap_corridor.json` (no menu button; see
+    "Checking for errors"). The corridor map also shows in the Lab map list for trying traps by hand.
 - `tools/run.ps1`: runs a scene in the background (off-screen window or `-Headless`, log printed, timeout).
 - `LES-MEG.md`: the owner's readme in Norwegian (keep it updated when features change).
 
@@ -215,6 +252,11 @@ The game lives or dies on unit count (target: several thousand units fighting at
   values in `data/` with metadata (138 values, 23 files incl. 8 trap defs from `docs/traps.md`), `GameData` autoload,
   Lab scene with generated panel, spawner, waves, live stats, presets, A/B, write to data. Simple soldier combat added
   to `UnitEngine`. Field test unchanged in behaviour (logic ~3.2 ms, 3000 units). Not checked by the owner yet.
+- 2026-11-29: Lab merged to main. **Traps** on `feature/traps`: trap system (`Traps`, statuses in `UnitEngine`,
+  weight classes, wear, heavy smash, multi-kill bonus), 9 traps (Spike Field, Pitfall, Swinging Mace, Tar Pool, Fire
+  Grate, Snare Net, Arrow Slits, Tipping Board, Bear Trap), new medium enemy Brawler, `TrapView` visuals, trap tool in
+  field test and Lab, `trap_test` scene (22/22 checks; 300 traps + 5000 enemies 5.7-5.8 ms logic avg, peak ~10 ms,
+  trap step ~0.1 ms). Field test unchanged (3.1 ms). Not checked by the owner yet.
 
 ## To-do list
 The later list lives in `docs/todo.md` (ideas and tasks not yet decided). Add to it when the owner asks; move items to

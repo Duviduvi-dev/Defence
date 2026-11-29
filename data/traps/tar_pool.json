@@ -3,16 +3,21 @@
 	"label": "Tar Pool",
 	"order": 4,
 	"placement": "floor",
+	"behaviour": "tar",
+	"trigger": "passive",
+	"smashable": false,
 	"size": 2,
 	"branches": ["Pitch: burns longer and hotter", "Bog Tar: much stronger slow"],
-	"desc": "Slowed + Soaked; burns if fire touches it, then everyone in it is Burning. (Not in the game yet.)",
+	"desc": "Slowed + Soaked while in it. Fire lights it (a burning enemy walking in, or a Fire Grate burst touching it): then everyone in it is Burning, and Burning spreads to Soaked enemies nearby.",
 	"values": {
+		"branch": {"value": "none", "options": ["none", "A", "B"], "label": "Upgrade branch", "desc": "Test a branch: A = Pitch (burns 50 % longer and hotter), B = Bog Tar (slow 0.75)."},
 		"cost_timber": {"value": 5, "min": 0, "max": 500, "step": 1, "label": "Cost: timber", "desc": "Timber to build."},
 		"cost_stone": {"value": 0, "min": 0, "max": 500, "step": 1, "label": "Cost: stone", "desc": "Stone to build."},
 		"slow": {"value": 0.45, "min": 0, "max": 0.95, "step": 0.05, "label": "Slow", "desc": "Share of speed lost while in the tar."},
 		"soak_time": {"value": 6, "min": 0, "max": 30, "step": 0.5, "label": "Soaked time", "unit": "s", "desc": "How long enemies stay flammable after leaving it."},
 		"burn_dps": {"value": 6, "min": 0, "max": 100, "step": 0.5, "label": "Burning per second", "desc": "Damage over time when lit."},
 		"burn_time": {"value": 8, "min": 0, "max": 30, "step": 0.5, "label": "Burn time", "unit": "s", "desc": "How long the pool burns once lit."},
+		"burn_after": {"value": 3, "min": 0, "max": 20, "step": 0.5, "label": "Burning after leaving", "unit": "s", "desc": "How long enemies keep burning after they leave the lit pool."},
 		"wear": {"value": 3, "min": 1, "max": 50, "step": 1, "label": "Wear (fires)", "desc": "Times it can burn before it must be refilled at dawn."}
 	}
 }

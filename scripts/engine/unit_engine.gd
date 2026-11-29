@@ -29,10 +29,28 @@ const SRC_TRAP := 2
 const SRC_ENEMY := 3
 const SRC_NAMES := ["Towers", "Soldiers", "Traps", "Enemies (on soldiers)"]
 
+# Vektklasser (fra "weight" i fiendefilene): avgjør hvordan feller virker
+const W_LIGHT := 0
+const W_MEDIUM := 1
+const W_HEAVY := 2
+const WEIGHT_NAMES := ["light", "medium", "heavy"]
+
+# Statuser (feller gir dem; kombinasjoner kommer av statusene, ikke spesialtilfeller)
+const ST_SLOW := 0
+const ST_HELD := 1
+const ST_SOAK := 2
+const ST_BURN := 3
+const ST_BLEED := 4
+const ST_STUN := 5
+const ST_THROWN := 6
+const ST_COUNT := 7
+const ST_NAMES := ["Slowed", "Held", "Soaked", "Burning", "Bleeding", "Stunned", "Thrown"]
+
 var t: Terrain
 var walker_field: FlowField
 var breaker_field: FlowField
 var towers: Towers                  # settes av Towers (bueskytter-soldater bruker pilene)
+var traps: Traps                    # settes av Traps (fiender sjekker fella i ruten sin hver tick)
 
 # Per type (fra GameData)
 var kind_count := 0
@@ -49,7 +67,15 @@ var k_reach := PackedFloat32Array()
 var k_wall := PackedFloat32Array()
 var k_keep := PackedFloat32Array()
 var k_color := PackedColorArray()
+var k_weight := PackedInt32Array()
 var _crowd_cap := 40
+# Felleregler (data/traps/_rules.json)
+var _throw_med := 0.5
+var _throw_heavy := 0.15
+var _throw_speed := 240.0
+var _fall_dmg := 15.0
+var _spread_time := 3.0
+var _spread_r2 := 196.0
 var _push := 6.0
 var _weave := 0.35
 var _data_version := -1
@@ -65,6 +91,25 @@ var hcell := PackedInt32Array()     # rute i nærhetsrutenettet (-1 = ikke med)
 var tgt := PackedInt32Array()       # mål i kamp (-1 = ingen)
 var cool := PackedFloat32Array()    # nedtelling til neste slag/skudd
 var born := PackedFloat32Array()    # når den kom inn (tid til drept)
+# Statuser per enhet: nedtelling i sekunder (0 = ingen). s_any = 1 hvis noen er aktive (ellers hoppes alt over).
+var s_any := PackedByteArray()
+var s_mask := PackedByteArray()     # statusene som sist ble tegnet (fargen skrives bare når de endres)
+var s_slow := PackedFloat32Array()  # andel fart borte
+var s_slow_t := PackedFloat32Array()
+var s_held_t := PackedFloat32Array()
+var s_stun_t := PackedFloat32Array()
+var s_soak_t := PackedFloat32Array()
+var s_burn_t := PackedFloat32Array()
+var s_burn_dps := PackedFloat32Array()
+var s_bleed_t := PackedFloat32Array()
+var s_bleed_dps := PackedFloat32Array()
+var s_thr := PackedVector2Array()   # kastefart
+var s_thr_t := PackedFloat32Array() # tid igjen i lufta
+var s_thr_last := PackedFloat32Array()   # når den sist ble kastet (-1 = aldri)
+var s_thr_by := PackedInt32Array()  # fella som kastet den (får drapet hvis den faller i en kløft)
+var st_count := PackedInt32Array()  # statuser gitt: [status * 3 + vekt]
+var burn_spread := 0                # ganger ild har spredt seg til en tjæret nabo
+var falls := 0                      # kastet i en kløft eller utfor en klippe
 var free_list := PackedInt32Array()
 var n_hi := 0                       # høyeste brukte plass + 1
 var count := 0
@@ -87,6 +132,7 @@ var _hcells := 0
 var _hcount := PackedInt32Array()
 var _hstart := PackedInt32Array()
 var _hitems := PackedInt32Array()
+var qbuf := PackedInt32Array()      # svar fra query_circle / query_rect
 
 
 func _init(terrain: Terrain, walkers: FlowField, breakers: FlowField) -> void:
@@ -108,6 +154,26 @@ func _init(terrain: Terrain, walkers: FlowField, breakers: FlowField) -> void:
 	born.resize(MAX_UNITS)
 	ubuf.resize(MAX_UNITS * 12)
 	ubuf.fill(0.0)
+	s_any.resize(MAX_UNITS)
+	s_mask.resize(MAX_UNITS)
+	s_any.fill(0)
+	s_mask.fill(0)
+	s_slow.resize(MAX_UNITS)
+	s_slow_t.resize(MAX_UNITS)
+	s_held_t.resize(MAX_UNITS)
+	s_stun_t.resize(MAX_UNITS)
+	s_soak_t.resize(MAX_UNITS)
+	s_burn_t.resize(MAX_UNITS)
+	s_burn_dps.resize(MAX_UNITS)
+	s_bleed_t.resize(MAX_UNITS)
+	s_bleed_dps.resize(MAX_UNITS)
+	s_thr.resize(MAX_UNITS)
+	s_thr_t.resize(MAX_UNITS)
+	s_thr_last.resize(MAX_UNITS)
+	s_thr_by.resize(MAX_UNITS)
+	st_count.resize(ST_COUNT * 3)
+	st_count.fill(0)
+	qbuf.resize(MAX_UNITS)
 	_hw = int(ceil(t.world_size.x / HASH_CELL))
 	_hh = int(ceil(t.world_size.y / HASH_CELL))
 	_hcells = _hw * _hh
@@ -131,6 +197,7 @@ func _load_kinds() -> void:
 		arr.resize(kind_count)
 	k_label.resize(kind_count)
 	k_color.resize(kind_count)
+	k_weight.resize(kind_count)
 	count_kind.resize(kind_count)
 	count_kind.fill(0)
 	kills_kind.resize(kind_count)
@@ -165,6 +232,15 @@ func sync_data() -> void:
 		k_reach[k] = float(d.get("reach", 8.0))
 		k_wall[k] = float(d.get("wall_damage", 0.0))
 		k_keep[k] = float(d.get("keep_damage", 0.0))
+		k_weight[k] = maxi(WEIGHT_NAMES.find(str(d.get("weight", "light"))), 0)
+	var tr := GameData.flat("traps", "_rules")
+	_throw_med = float(tr.get("throw_medium", 0.5))
+	_throw_heavy = float(tr.get("throw_heavy", 0.15))
+	_throw_speed = maxf(float(tr.get("throw_speed", 240.0)), 1.0)
+	_fall_dmg = float(tr.get("fall_damage", 15.0))
+	_spread_time = float(tr.get("spread_time", 3.0))
+	var sr := float(tr.get("spread_reach", 14.0))
+	_spread_r2 = sr * sr
 	_crowd_cap = int(GameData.num("enemies", "_crowd", "crowd_cap", 40.0))
 	_push = GameData.num("enemies", "_crowd", "push", 6.0)
 	_weave = GameData.num("enemies", "_crowd", "weave", 0.35)
@@ -214,6 +290,17 @@ func spawn(k: int, p: Vector2, hp_mult := 1.0) -> int:
 	tgt[i] = -1
 	cool[i] = 0.0
 	born[i] = time
+	s_any[i] = 0
+	s_mask[i] = 0
+	s_slow_t[i] = 0.0
+	s_held_t[i] = 0.0
+	s_stun_t[i] = 0.0
+	s_soak_t[i] = 0.0
+	s_burn_t[i] = 0.0
+	s_bleed_t[i] = 0.0
+	s_thr_t[i] = 0.0
+	s_thr_last[i] = -1.0
+	s_thr_by[i] = -1
 	count += 1
 	count_kind[k] += 1
 	_style(i)
@@ -288,6 +375,9 @@ func reset_stats() -> void:
 	kills_kind.fill(0)
 	ttk_sum.fill(0.0)
 	dmg_src.fill(0.0)
+	st_count.fill(0)
+	burn_spread = 0
+	falls = 0
 
 
 # --- Hovedløkka ----------------------------------------------------------------
@@ -301,15 +391,220 @@ func step(dt: float) -> void:
 		_build_hash()
 	var udt := dt * TICK_GROUPS
 	var fighting := team_count(0) > 0
+	var has_traps := traps != null and traps.count > 0
 	for i in range(g, n_hi, TICK_GROUPS):
 		if alive[i] == 0:
 			continue
 		if team[i] == 1:
+			# Felle i ruten? (trykkplate, tjære, åpen grav, tung fiende som knuser ...)
+			if has_traps:
+				var tr := traps.cell_trap[t.cell_at(pos[i])]
+				if tr >= 0:
+					traps.on_enemy(tr, i, udt)
+					if alive[i] == 0:
+						continue
+			var st := 0
+			if s_any[i] == 1:
+				st = _status_tick(i, udt)
+				if st == 1 or st == 3:
+					continue          # død, eller i lufta / svimmel: verken slår eller går
 			if fighting and _horde_fight(i, udt):
 				continue
+			if st == 2:
+				continue              # holdt fast: kan slå, men ikke gå
 			_move_horde(i, udt)
 		else:
 			_soldier(i, udt)
+
+
+# --- Statuser -------------------------------------------------------------------
+
+## Gir en status (ST_*) i dur sekunder. amount = andel fart borte (Slowed) eller skade per sekund (Burning, Bleeding).
+## Lengste tid og sterkeste verdi vinner. Telles i st_count bare når statusen var av fra før.
+func apply_status(i: int, st: int, dur: float, amount := 0.0) -> void:
+	if alive[i] == 0 or dur <= 0.0:
+		return
+	var was := 0.0
+	match st:
+		ST_SLOW:
+			was = s_slow_t[i]
+			s_slow[i] = amount if was <= 0.0 else maxf(s_slow[i], amount)
+			s_slow_t[i] = maxf(was, dur)
+		ST_HELD:
+			was = s_held_t[i]
+			s_held_t[i] = maxf(was, dur)
+		ST_SOAK:
+			was = s_soak_t[i]
+			s_soak_t[i] = maxf(was, dur)
+		ST_BURN:
+			was = s_burn_t[i]
+			s_burn_dps[i] = amount if was <= 0.0 else maxf(s_burn_dps[i], amount)
+			s_burn_t[i] = maxf(was, dur)
+		ST_BLEED:
+			was = s_bleed_t[i]
+			s_bleed_dps[i] = amount if was <= 0.0 else maxf(s_bleed_dps[i], amount)
+			s_bleed_t[i] = maxf(was, dur)
+		ST_STUN:
+			was = s_stun_t[i]
+			s_stun_t[i] = maxf(was, dur)
+		_:
+			return
+	if was <= 0.0:
+		st_count[st * 3 + k_weight[kind[i]]] += 1
+	s_any[i] = 1
+
+
+## Kaster enheten i retning dirv, dist piksler for en lett fiende (middels og tung kortere, se felleregler).
+## by = fella som kastet (får drapet hvis den lander i en kløft). Lander den på en felle, virker fella.
+func throw_unit(i: int, dirv: Vector2, dist: float, by := -1) -> void:
+	if alive[i] == 0 or dirv == Vector2.ZERO:
+		return
+	var w := k_weight[kind[i]]
+	var d := dist * (_throw_med if w == W_MEDIUM else (_throw_heavy if w == W_HEAVY else 1.0))
+	if d < 2.0:
+		return
+	if s_thr_t[i] <= 0.0:
+		st_count[ST_THROWN * 3 + w] += 1
+	s_thr[i] = dirv.normalized() * _throw_speed
+	s_thr_t[i] = d / _throw_speed
+	s_thr_last[i] = time
+	s_thr_by[i] = by
+	s_any[i] = 1
+
+
+## Hvor mange som har fått en status (alle vekter, eller én vekt).
+func status_total(st: int, w := -1) -> int:
+	if w >= 0:
+		return st_count[st * 3 + w]
+	return st_count[st * 3] + st_count[st * 3 + 1] + st_count[st * 3 + 2]
+
+
+# Teller ned statusene, gir skade over tid, sprer ild, flytter kastede enheter.
+# Returnerer 0 = vanlig, 1 = døde, 2 = holdt fast (kan ikke gå), 3 = i lufta / svimmel (gjør ingenting).
+func _status_tick(i: int, dt: float) -> int:
+	var res := 0
+	if s_burn_t[i] > 0.0:
+		s_burn_t[i] -= dt
+		if damage(i, s_burn_dps[i] * dt, SRC_TRAP):
+			return 1
+		if (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0:
+			_spread_fire(i)
+	if s_bleed_t[i] > 0.0:
+		s_bleed_t[i] -= dt
+		if damage(i, s_bleed_dps[i] * dt, SRC_TRAP):
+			return 1
+	if s_soak_t[i] > 0.0:
+		s_soak_t[i] -= dt
+	if s_slow_t[i] > 0.0:
+		s_slow_t[i] -= dt
+	if s_thr_t[i] > 0.0:
+		s_thr_t[i] -= dt
+		if _fly(i, dt):
+			return 1
+		res = 3
+	if s_stun_t[i] > 0.0:
+		s_stun_t[i] -= dt
+		res = 3
+	if s_held_t[i] > 0.0:
+		s_held_t[i] -= dt
+		if res == 0:
+			res = 2
+	var m := 0
+	if s_burn_t[i] > 0.0:
+		m |= 1
+	if s_held_t[i] > 0.0:
+		m |= 2
+	if s_stun_t[i] > 0.0:
+		m |= 4
+	if s_soak_t[i] > 0.0:
+		m |= 8
+	if s_bleed_t[i] > 0.0:
+		m |= 16
+	if s_slow_t[i] > 0.0:
+		m |= 32
+	if s_thr_t[i] > 0.0:
+		m |= 64
+	if m == 0:
+		s_any[i] = 0
+	if m != s_mask[i] or (m & 1) != 0:
+		s_mask[i] = m
+		_tint(i, m)
+	return res
+
+
+# Brennende enhet: tjærete (Soaked) naboer i samme rute i nærhetsrutenettet tar fyr.
+func _spread_fire(i: int) -> void:
+	var key := hcell[i]
+	if key < 0:
+		return
+	var s := _hstart[key]
+	var cnt := _hstart[key + 1] - s
+	var p := pos[i]
+	for m in mini(cnt, 16):
+		var j := _hitems[s + m]
+		if j == i or alive[j] == 0 or s_soak_t[j] <= 0.0 or s_burn_t[j] > 0.0:
+			continue
+		if p.distance_squared_to(pos[j]) <= _spread_r2:
+			apply_status(j, ST_BURN, _spread_time, s_burn_dps[i])
+			burn_spread += 1
+
+
+# Kastet enhet flyr ett steg. Kløft = faller og dør. Utfor en klippe = fallskade. Mot en mur = stopper.
+# Returnerer true hvis den døde.
+func _fly(i: int, dt: float) -> bool:
+	var p := pos[i]
+	var c := t.cell_at(p)
+	var np := (p + s_thr[i] * dt).clamp(Vector2.ONE, t.world_size - Vector2.ONE)
+	var nc := t.cell_at(np)
+	if nc != c:
+		if t.chasm[nc] == 1:
+			falls += 1
+			var by := s_thr_by[i]
+			if damage(i, hp[i] + 1.0, SRC_TRAP):
+				if by >= 0 and traps != null:
+					traps.credit_kill(by)
+				return true
+		elif not t.can_move(c, nc):
+			if not t.occupied(nc) and t.eh[nc] < t.eh[c]:
+				# Utfor kanten: fallskade per nivå
+				falls += 1
+				if damage(i, _fall_dmg * float(t.eh[c] - t.eh[nc]), SRC_TRAP):
+					if s_thr_by[i] >= 0 and traps != null:
+						traps.credit_kill(s_thr_by[i])
+					return true
+			else:
+				s_thr_t[i] = 0.0      # traff en mur eller klippe: blir liggende
+				return false
+	pos[i] = np
+	var o := i * 12
+	ubuf[o + 3] = np.x
+	ubuf[o + 7] = np.y
+	return false
+
+
+# Farge (og størrelse i lufta) etter statusene, så man ser hva som skjer med fiendene.
+func _tint(i: int, m: int) -> void:
+	var o := i * 12
+	var k := kind[i]
+	var col := k_color[k]
+	if m & 1:
+		col = col.lerp(Color(1.0, 0.5, 0.08) if (frame / 4 + i) % 2 == 0 else Color(1.0, 0.85, 0.3), 0.8)
+	elif m & 2:
+		col = col.lerp(Color(0.93, 0.95, 1.0), 0.7)
+	elif m & 4:
+		col = col.lerp(Color(1.0, 1.0, 0.35), 0.65)
+	elif m & 8:
+		col = col.lerp(Color(0.1, 0.08, 0.05), 0.65)
+	elif m & 16:
+		col = col.lerp(Color(0.8, 0.04, 0.04), 0.55)
+	elif m & 32:
+		col = col.darkened(0.25)
+	var s := k_size[k] * (1.6 if (m & 64) != 0 else 1.0)
+	ubuf[o] = s
+	ubuf[o + 5] = s
+	ubuf[o + 8] = col.r
+	ubuf[o + 9] = col.g
+	ubuf[o + 10] = col.b
 
 
 # Fiende: står det en soldat innen rekkevidde, stopper den og slår. Returnerer true hvis den sloss.
@@ -400,6 +695,8 @@ func _move_horde(i: int, dt: float) -> void:
 	if d == Vector2.ZERO and nx >= 0:
 		d = (t.cell_center(nx) - p).normalized()
 	var spd := k_speed[k]
+	if s_any[i] == 1 and s_slow_t[i] > 0.0:
+		spd *= 1.0 - s_slow[i]
 	# Trengsel: er det fullt rett foran, går vandrerne saktere / stopper. Da bygger køen seg bakover
 	# i stedet for at alle stables på samme punkt. Murbrytere presser seg gjennom.
 	if not breaker and d != Vector2.ZERO:
@@ -516,6 +813,45 @@ func find_nearest(p: Vector2, on_team: int, r_cells: int, max_d2: float) -> int:
 					bd = d2
 					best = j
 	return best
+
+
+## Alle levende enheter fra et lag innenfor en sirkel. Skrives i qbuf; returnerer antallet.
+func query_circle(p: Vector2, r: float, on_team: int) -> int:
+	var n := 0
+	var r2 := r * r
+	var base := on_team * _hcells
+	var y0 := clampi(int((p.y - r) / HASH_CELL), 0, _hh - 1)
+	var y1 := clampi(int((p.y + r) / HASH_CELL), 0, _hh - 1)
+	var x0 := clampi(int((p.x - r) / HASH_CELL), 0, _hw - 1)
+	var x1 := clampi(int((p.x + r) / HASH_CELL), 0, _hw - 1)
+	for gy in range(y0, y1 + 1):
+		for gx in range(x0, x1 + 1):
+			var key := base + gy * _hw + gx
+			for kk in range(_hstart[key], _hstart[key + 1]):
+				var j := _hitems[kk]
+				if alive[j] == 1 and p.distance_squared_to(pos[j]) <= r2:
+					qbuf[n] = j
+					n += 1
+	return n
+
+
+## Alle levende enheter fra et lag innenfor en firkant (verdenskoordinater). Skrives i qbuf; returnerer antallet.
+func query_rect(r: Rect2, on_team: int) -> int:
+	var n := 0
+	var base := on_team * _hcells
+	var y0 := clampi(int(r.position.y / HASH_CELL), 0, _hh - 1)
+	var y1 := clampi(int(r.end.y / HASH_CELL), 0, _hh - 1)
+	var x0 := clampi(int(r.position.x / HASH_CELL), 0, _hw - 1)
+	var x1 := clampi(int(r.end.x / HASH_CELL), 0, _hw - 1)
+	for gy in range(y0, y1 + 1):
+		for gx in range(x0, x1 + 1):
+			var key := base + gy * _hw + gx
+			for kk in range(_hstart[key], _hstart[key + 1]):
+				var j := _hitems[kk]
+				if alive[j] == 1 and r.has_point(pos[j]):
+					qbuf[n] = j
+					n += 1
+	return n
 
 
 # Biter bygget oppå enheter: flytt dem ut til nærmeste ledige naborute. Bare rutene som nettopp ble bygget

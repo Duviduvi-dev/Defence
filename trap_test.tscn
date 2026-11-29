@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/trap_test.gd" id="1"]
+
+[node name="TrapTest" type="Node2D"]
+script = ExtResource("1")
