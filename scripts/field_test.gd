@@ -11,6 +11,7 @@ const MAP_PATH := "res://data/maps/valley_test.json"
 const BREAKER_SHARE := 0.04
 const SPAWN_RATE := 160.0           # nye fiender per sekund til vi har nok
 const FIELD_NAMES := ["off", "walkers", "breakers"]
+const FIELD_BUDGET := 600           # så mange ruter per bilde i den lokale veikart-oppdateringen
 
 var t: Terrain
 var no_wall: FlowField
@@ -25,6 +26,7 @@ var speed := 1
 var paused := false
 var show_field := 0
 var rebuild_ms := 0.0
+var update_ms_peak := 0.0           # lengste lokale veikart-oppdatering i ett bilde (mur som forsvant)
 
 var _unit_mm: MultiMesh
 var _overlay: Node2D
@@ -101,6 +103,7 @@ func _rebuild_fields() -> void:
 	walkers.build(no_wall.dist)
 	breakers.build()
 	t.walls_changed = false
+	t.opened.clear()
 	eng.evict_from_walls()
 	rebuild_ms = (Time.get_ticks_usec() - t0) / 1000.0
 
@@ -115,10 +118,34 @@ func _sim_step(dt: float) -> void:
 	if eng.count >= target_units:
 		_spawn_acc = 0.0
 	eng.step(dt)
+	if Session.shot_dir != "" or Session.autotest:
+		_update_fields()   # testmodus: simuleringen kjører uten bilder, så oppdater per steg
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
 	_logic_ms = lerpf(_logic_ms, ms, 0.05)
 	_logic_peak = maxf(_logic_peak * 0.999, ms)
-	if t.walls_changed and _paint == 0:
+
+
+# Bygget mur: alt bygges på nytt (når musa slippes). Mur som forsvant: bare lokalt, litt per bilde, så det ikke hakker.
+func _update_fields() -> void:
+	if t.walls_changed:
+		if _paint == 0:
+			_rebuild_fields()
+		return
+	if t.opened.size() > 0:
+		for c in t.opened:
+			walkers.wall_removed(c)
+			breakers.wall_removed(c)
+		t.opened.clear()
+	var ms := 0.0
+	if walkers.busy():
+		walkers.update_step(FIELD_BUDGET)
+		ms += walkers.update_ms
+	if breakers.busy():
+		breakers.update_step(FIELD_BUDGET)
+		ms += breakers.update_ms
+	if ms > 0.0:
+		update_ms_peak = maxf(update_ms_peak, ms)
+	if walkers.needs_full:
 		_rebuild_fields()
 
 
@@ -136,8 +163,11 @@ func _process(delta: float) -> void:
 		var dt := minf(delta, 0.05)
 		for s in speed:
 			_sim_step(dt)
-	if t.walls_changed and _paint == 0:
-		_rebuild_fields()
+	# Én gang per bilde (også på 3x og på pause), så den lokale oppdateringen aldri tar mer enn sitt budsjett
+	if Session.shot_dir == "" and not Session.autotest:
+		var u0 := Time.get_ticks_usec()
+		_update_fields()
+		_logic_peak = maxf(_logic_peak, (Time.get_ticks_usec() - u0) / 1000.0)
 	_unit_mm.visible_instance_count = eng.n_hi
 	_unit_mm.buffer = eng.ubuf
 	_overlay.queue_redraw()
@@ -154,7 +184,8 @@ func _update_hud() -> void:
 	lines.append("Units %d / %d  (walkers %d, breakers %d)    Reached the keep %d    Walls broken %d" % [
 		eng.count, target_units, eng.count_kind[0], eng.count_kind[1], eng.reached, t.walls_broken])
 	var closed := " (keep closed off: walkers crowd at the wall)" if walkers.crowd_best.size() > 0 else ""
-	lines.append("Route maps rebuilt in %.0f ms    Showing: %s%s" % [rebuild_ms, FIELD_NAMES[show_field], closed])
+	lines.append("Route maps: full rebuild %.0f ms (when a wall is built), wall gone update max %.1f ms per frame    Showing: %s%s" % [
+		rebuild_ms, update_ms_peak, FIELD_NAMES[show_field], closed])
 	lines.append("Left drag: build wall   Right drag: remove   G: wall across the ramp   R: remove all walls")
 	lines.append("F: show route map   Space: pause   1/2/3: speed   PgUp/PgDn: units   WASD/edge/middle drag: pan   Wheel: zoom   Esc: menu")
 	_hud.text = "\n".join(lines)
@@ -288,6 +319,7 @@ func _bench_run() -> void:
 	var t0 := Time.get_ticks_msec()
 	var total := 0.0
 	var peak := 0.0
+	var peak_late := 0.0
 	var steps := 0
 	for s in 3600:
 		if s == 2000:
@@ -299,12 +331,14 @@ func _bench_run() -> void:
 			total += ms
 			peak = maxf(peak, ms)
 			steps += 1
+		if s >= 2100:
+			peak_late = maxf(peak_late, ms)
 		if s % 400 == 399:
 			print("FIELD %3d s: %d units (%d breakers), reached keep %d, walls broken %d, crowd points %d, logic avg %.2f ms" % [
 				(s + 1) / 20, eng.count, eng.count_kind[1], eng.reached, t.walls_broken, walkers.crowd_best.size(),
 				total / maxi(steps, 1)])
-	print("FIELD DONE: logic avg %.2f ms peak %.1f ms per step, last route rebuild %.1f ms, real time %d ms" % [
-		total / maxi(steps, 1), peak, rebuild_ms, Time.get_ticks_msec() - t0])
+	print("FIELD DONE: logic avg %.2f ms peak %.1f ms per step (wall built at 100 s = full rebuild), peak after 105 s %.1f ms, wall-gone update max %.1f ms, full rebuild %.1f ms, real time %d ms" % [
+		total / maxi(steps, 1), peak, peak_late, update_ms_peak, rebuild_ms, Time.get_ticks_msec() - t0])
 	get_tree().quit(0)
 
 

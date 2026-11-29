@@ -38,7 +38,8 @@ var wall_hp := 300.0
 
 var walls_version := 0               # øker når en mur bygges/rives/knuses
 var wall_hp_version := 0            # øker når en mur tar skade (bare for tegning)
-var walls_changed := false           # veikartene må bygges på nytt
+var walls_changed := false           # en mur ble bygget: veikartene må bygges helt på nytt
+var opened := PackedInt32Array()     # murer som forsvant (knust/revet): veikartene oppdateres bare rundt dem
 var walls_broken := 0
 
 
@@ -236,7 +237,10 @@ func set_wall(c: int, on: bool) -> bool:
 		return false
 	wall[c] = v
 	walls_version += 1
-	walls_changed = true
+	if on:
+		walls_changed = true
+	else:
+		opened.append(c)
 	return true
 
 
@@ -250,6 +254,6 @@ func damage_wall(c: int, dmg: float) -> bool:
 		wall[c] = 0.0
 		walls_broken += 1
 		walls_version += 1
-		walls_changed = true
+		opened.append(c)
 		return true
 	return false

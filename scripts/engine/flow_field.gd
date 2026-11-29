@@ -34,6 +34,20 @@ var crowd_best := PackedInt32Array()  # én per innestengt del: ruten nærmest b
 var build_ms := 0.0
 var unreached := 0                    # ruter som ikke når borgen (WALKER)
 
+var update_ms := 0.0                  # tid brukt i siste update_step
+var needs_full := false               # lokal oppdatering holdt ikke: bygg alt på nytt
+
+const UNIT_DIRS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1),
+	Vector2(0.7071068, 0.7071068), Vector2(-0.7071068, 0.7071068), Vector2(-0.7071068, -0.7071068), Vector2(0.7071068, -0.7071068)]
+
+var _heap_k := PackedInt32Array()
+var _heap_c := PackedInt32Array()
+var _hn := 0
+var _pop_key := 0
+var _touched := PackedInt32Array()
+var _touch_mark := PackedByteArray()
+var _dirty_dirs := PackedInt32Array()
+var _dir_flag := PackedByteArray()
 var _done := PackedByteArray()
 var _bhead := PackedInt32Array()
 var _pcell := PackedInt32Array()
@@ -48,6 +62,10 @@ func _init(terrain: Terrain, m: Mode) -> void:
 	dir.resize(t.cells)
 	next.resize(t.cells)
 	_done.resize(t.cells)
+	_touch_mark.resize(t.cells)
+	_touch_mark.fill(0)
+	_dir_flag.resize(t.cells)
+	_dir_flag.fill(0)
 	_bhead.resize(BUCKETS)
 	_pcell.resize(t.cells * 9 + 64)
 	_pnext.resize(t.cells * 9 + 64)
@@ -56,6 +74,12 @@ func _init(terrain: Terrain, m: Mode) -> void:
 # no_wall_dist: avstandene fra et NO_WALL-kart (trengs bare for WALKER, for å finne murbiten nærmest borgen).
 func build(no_wall_dist: PackedInt32Array = PackedInt32Array()) -> void:
 	var t0 := Time.get_ticks_usec()
+	# Full ombygging: glem eventuell halvferdig lokal oppdatering
+	_hn = 0
+	for c in _touched:
+		_touch_mark[c] = 0
+	_touched.clear()
+	needs_full = false
 	dist.fill(INF)
 	_done.fill(0)
 	var seeds := PackedInt32Array()
@@ -221,54 +245,239 @@ func _lead_to_walls(ndist: PackedInt32Array) -> void:
 # Retningen i hver rute: en myk blanding mot alle naboer som er nærmere borgen (gir bred front, ikke tog),
 # pluss den beste naboen i "next".
 func _compute_dirs() -> void:
+	for c in t.cells:
+		_dir_at(c)
+	_apply_crowd_dirs()
+
+
+func _dir_at(c: int) -> void:
+	var dc := dist[c]
+	next[c] = -1
+	dir[c] = Vector2.ZERO
+	if dc >= INF:
+		return
+	if t.keep[c] == 1:
+		dir[c] = (t.keep_center - t.cell_center(c)).normalized()
+		return
 	var gw := t.gw
-	var links := t.links
 	var wall := t.wall
-	var nb := t.nb
 	var walker := mode == Mode.WALKER
 	var use_walls := mode != Mode.NO_WALL
-	var units: Array[Vector2] = []
+	var lk := t.links[c]
+	var best := dc
+	var bestn := -1
+	var g := Vector2.ZERO
 	for k in 8:
-		units.append(Vector2(Terrain.DX[k], Terrain.DY[k]).normalized())
-	for c in t.cells:
-		var dc := dist[c]
-		next[c] = -1
-		dir[c] = Vector2.ZERO
-		if dc >= INF:
+		if (lk & (1 << k)) == 0:
 			continue
-		if t.keep[c] == 1:
-			dir[c] = (t.keep_center - t.cell_center(c)).normalized()
+		var n := c + t.nb[k]
+		var dn := dist[n]
+		if dn >= dc:
 			continue
-		var lk := links[c]
-		var best := dc
-		var bestn := -1
-		var g := Vector2.ZERO
-		for k in 8:
-			if (lk & (1 << k)) == 0:
+		if use_walls:
+			if walker and wall[n] > 0.0:
 				continue
-			var n := c + nb[k]
-			var dn := dist[n]
-			if dn >= dc:
-				continue
-			if use_walls:
-				if walker and wall[n] > 0.0:
+			if k >= 4:
+				var cx := c % gw
+				var nx := n % gw
+				if wall[c - cx + nx] > 0.0 or wall[n - nx + cx] > 0.0:
 					continue
-				if k >= 4:
-					var cx := c % gw
-					var nx := n % gw
-					if wall[c - cx + nx] > 0.0 or wall[n - nx + cx] > 0.0:
-						continue
-			var w := float(dc - dn) / (1.0 if k < 4 else 1.41)
-			g += units[k] * w
-			if dn < best:
-				best = dn
-				bestn = n
-		next[c] = bestn
-		if g != Vector2.ZERO:
-			dir[c] = g.normalized()
-	# Innestengte: målruten peker rett inn i muren de presser mot
+		var w := float(dc - dn) / (1.0 if k < 4 else 1.41)
+		g += UNIT_DIRS[k] * w
+		if dn < best:
+			best = dn
+			bestn = n
+	next[c] = bestn
+	if g != Vector2.ZERO:
+		dir[c] = g.normalized()
+
+
+# Innestengte: målrutene peker rett inn i muren de presser mot
+func _apply_crowd_dirs() -> void:
 	for m in crowd_cells.size():
 		var u := crowd_cells[m]
 		var w := crowd_walls[m]
 		next[u] = w
 		dir[u] = (t.cell_center(w) - t.cell_center(u)).normalized()
+
+
+# --- Lokal oppdatering når en mur forsvinner (knust eller revet) ----------------------------
+# En mur som forsvinner kan bare gjøre veier kortere. Da trenger vi ikke regne ut hele kartet på nytt:
+# vi senker avstandene utover fra hullet, litt per bilde (update_step), og regner retning bare der noe endret seg.
+# Murer som bygges, krever fortsatt full ombygging (build).
+
+func wall_removed(c: int) -> void:
+	if mode == Mode.NO_WALL:
+		return
+	var gw := t.gw
+	if mode == Mode.WALKER:
+		# Ruten var stengt for vandrere; finn beste avstand via naboene
+		var best := dist[c]
+		var lk := t.links[c]
+		for k in 8:
+			if (lk & (1 << k)) == 0:
+				continue
+			var n := c + t.nb[k]
+			if t.wall[n] > 0.0 or dist[n] >= INF:
+				continue
+			if k >= 4:
+				var cx := c % gw
+				var nx := n % gw
+				if t.wall[c - cx + nx] > 0.0 or t.wall[n - nx + cx] > 0.0:
+					continue
+			var nd := dist[n] + (STEP if k < 4 else STEP_DIAG)
+			if nd < best:
+				best = nd
+		if best < dist[c]:
+			dist[c] = best
+		_touch(c)
+	# Hullet og naboene sprer seg på nytt (også skrå steg forbi hjørnet som nå er åpent)
+	if dist[c] < INF:
+		_hpush(dist[c], c)
+	for k in 8:
+		var n := c + t.nb[k]
+		if n < 0 or n >= t.cells:
+			continue
+		if (t.links[c] & (1 << k)) != 0 and dist[n] < INF:
+			_hpush(dist[n], n)
+		_touch(n)
+
+
+func busy() -> bool:
+	return _hn > 0 or _touched.size() > 0
+
+
+# Gjør inntil budget steg av spredningen, og oppdaterer retningene der avstandene endret seg.
+func update_step(budget: int) -> void:
+	var t0 := Time.get_ticks_usec()
+	var gw := t.gw
+	var wall := t.wall
+	var walker := mode == Mode.WALKER
+	var breaker := mode == Mode.BREAKER
+	var pops := 0
+	while _hn > 0 and pops < budget:
+		var x := _hpop()
+		var d := _pop_key
+		pops += 1
+		if d != dist[x]:
+			continue
+		var mult := 1
+		if breaker and wall[x] > 0.0:
+			mult = 1 + mini(int(wall[x] / WALL_COST_DIV), WALL_COST_MAX)
+		var lk := t.links[x]
+		for k in 8:
+			if (lk & (1 << k)) == 0:
+				continue
+			var n := x + t.nb[k]
+			if walker and wall[n] > 0.0:
+				continue
+			if k >= 4:
+				var cx := x % gw
+				var nx := n % gw
+				if wall[x - cx + nx] > 0.0 or wall[n - nx + cx] > 0.0:
+					continue
+			var nd := d + (STEP if k < 4 else STEP_DIAG) * mult
+			if nd < dist[n]:
+				dist[n] = nd
+				_touch(n)
+				_hpush(nd, n)
+	# Retninger: endrede ruter og naboene deres (naboenes retning avhenger av avstanden her)
+	var todo := mini(_touched.size(), budget)
+	if todo > 0:
+		var start := _touched.size() - todo
+		for m in range(start, _touched.size()):
+			var c := _touched[m]
+			_touch_mark[c] = 0
+			_dir_mark(c)
+			for k in 8:
+				var n := c + t.nb[k]
+				if n >= 0 and n < t.cells:
+					_dir_mark(n)
+		_touched.resize(start)
+		for c in _dirty_dirs:
+			_dir_at(c)
+			_dir_flag[c] = 0
+		_dirty_dirs.clear()
+	if _hn == 0 and _touched.size() == 0:
+		_finish_crowd()
+	update_ms = (Time.get_ticks_usec() - t0) / 1000.0
+
+
+# Når spredningen er ferdig: innestengte deler som nå når borgen, er ikke innestengt lenger.
+# Står noen fortsatt og presser mot en mur som er borte (tykk mur), må hele kartet bygges på nytt.
+func _finish_crowd() -> void:
+	if crowd_cells.size() == 0:
+		return
+	var keep_c := PackedInt32Array()
+	var keep_w := PackedInt32Array()
+	for m in crowd_cells.size():
+		var u := crowd_cells[m]
+		if dist[u] < CROWD_BASE:
+			continue
+		if t.wall[crowd_walls[m]] <= 0.0:
+			needs_full = true
+		keep_c.append(u)
+		keep_w.append(crowd_walls[m])
+	crowd_cells = keep_c
+	crowd_walls = keep_w
+	var kb := PackedInt32Array()
+	for u in crowd_best:
+		if dist[u] >= CROWD_BASE:
+			kb.append(u)
+	crowd_best = kb
+	_apply_crowd_dirs()
+
+
+func _touch(c: int) -> void:
+	if _touch_mark[c] == 0:
+		_touch_mark[c] = 1
+		_touched.append(c)
+
+
+func _dir_mark(c: int) -> void:
+	if _dir_flag[c] == 0:
+		_dir_flag[c] = 1
+		_dirty_dirs.append(c)
+
+
+# Liten binær heap (min-heap) for den lokale spredningen: startavstandene kan ligge langt fra hverandre,
+# så bøtte-køen fra full ombygging passer ikke her.
+func _hpush(k: int, c: int) -> void:
+	if _hn >= _heap_k.size():
+		_heap_k.resize(maxi(_heap_k.size() * 2, 1024))
+		_heap_c.resize(_heap_k.size())
+	var i := _hn
+	_hn += 1
+	while i > 0:
+		var p := (i - 1) >> 1
+		if _heap_k[p] <= k:
+			break
+		_heap_k[i] = _heap_k[p]
+		_heap_c[i] = _heap_c[p]
+		i = p
+	_heap_k[i] = k
+	_heap_c[i] = c
+
+
+func _hpop() -> int:
+	var c := _heap_c[0]
+	_pop_key = _heap_k[0]
+	_hn -= 1
+	if _hn > 0:
+		var lk := _heap_k[_hn]
+		var lc := _heap_c[_hn]
+		var i := 0
+		while true:
+			var l := 2 * i + 1
+			if l >= _hn:
+				break
+			var r := l + 1
+			var m := r if (r < _hn and _heap_k[r] < _heap_k[l]) else l
+			if _heap_k[m] >= lk:
+				break
+			_heap_k[i] = _heap_k[m]
+			_heap_c[i] = _heap_c[m]
+			i = m
+		_heap_k[i] = lk
+		_heap_c[i] = lc
+	return c

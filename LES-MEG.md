@@ -61,7 +61,8 @@ med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000
   aldri på muren). Murbryterne går rett på det billigste stedet og slår hull. Da strømmer resten gjennom.
 - Bygg en mur over brua: vandrerne samler seg ved brua, murbryterne slår seg gjennom der.
 - Teksten øverst viser bilder per sekund (FPS), hvor lang tid logikken tar, og hvor lenge veikartene brukte på å bygges.
-  Å bygge veikartene tar rundt 0,1 sekund, så det kan hakke litt når du slipper museknappen. Det fikser jeg senere.
+  Når en mur **bygges**, regnes veikartene ut på nytt (rundt 0,1 sekund, et lite hakk når du slipper museknappen).
+  Når en mur **knuses eller rives**, oppdateres bare området rundt hullet, litt per bilde, så det skal ikke hakke.
 
 ## Det jeg vil vite fra deg
 - Føles det riktig å bygge og flytte regimenter? Noe som er tungvint?

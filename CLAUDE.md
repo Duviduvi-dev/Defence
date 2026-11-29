@@ -110,8 +110,12 @@ The game lives or dies on unit count (target: several thousand units fighting at
   - `scripts/engine/flow_field.gd` (`FlowField`): Dial bucket-queue Dijkstra from the keep, 10/14 step cost. Modes
     WALKER (walls solid; enclosed regions lead to the wall cells nearest the keep by NO_WALL distance, spread up to
     10 cells with a small extra cost: `crowd_cells/crowd_walls/crowd_best`), BREAKER (walls cost 1 + hp/20),
-    NO_WALL (built once). Outputs `dist`, smooth `dir`, `next`. Full rebuild of both ~80-100 ms on the 240x100 test
-    map (only on wall change; while dragging walls it waits for mouse release).
+    NO_WALL (built once). Outputs `dist`, smooth `dir`, `next`. Full rebuild of both ~80-130 ms on the 240x100 test
+    map, only when a wall is **built** (while dragging it waits for mouse release). A wall that **disappears**
+    (broken or removed, `Terrain.opened`) only lowers distances: `wall_removed(c)` + `update_step(budget)` spread it
+    with a min-heap, `FIELD_BUDGET` 600 cells per frame per field, directions recomputed only around changed cells,
+    `_finish_crowd` drops crowd points that now reach the keep (`needs_full` if a crowd wall vanished but the region
+    is still closed). Max ~8-10 ms in one frame instead of a ~110 ms stutter.
   - `scripts/engine/unit_engine.gd` (`UnitEngine`): packed arrays, free list, `ubuf` for one MultiMesh, counting-sort
     hash per team (`HASH_CELL` 40), TICK_GROUPS 2, separation, density slowdown (`CROWD_CAP`: walkers slow when the
     hash cell ahead is full, so crowds queue backwards), breakers hit the wall in `next`, `find_nearest` for later
