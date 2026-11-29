@@ -6,6 +6,15 @@ extends RefCounted
 ##
 ## Regel for å gå: samme høyde = ok. Én høyde opp/ned = bare via en rampe som peker riktig vei.
 ## Ellers er det en klippe. Skrått (diagonalt) bare når alle fire rutene har samme høyde.
+##
+## Byggebiter (data/pieces.json) ligger oppå terrenget:
+##  palisade      stenger veien, ingen kan stå på den
+##  stone_wall    hevet 1 nivå: en murgang man kan gå på (opp via trapp), stenger veien fra bakken
+##  stairs        en rampe opp til en mur, et tårn eller en klippe ett nivå opp (alle kan bruke den!)
+##  gate          stengt = som palisade, åpen = fri vei
+##  tower         2x2, hevet 2 nivåer, henger sammen med murganger, skyter (Towers)
+## "Effektiv høyde" (eh) = terrenghøyde + bitens løft. plinks = lovlige steg med bitene (vandrere og enheter),
+## blinks = for murbrytere: biter kan "gås gjennom" (de slår seg gjennom), ellers som plinks.
 
 const TILE := 24
 const MAX_HEIGHT := 2
@@ -25,8 +34,17 @@ var chasm := PackedByteArray()       # 1 = kløft
 var ramp := PackedByteArray()        # 0 = ingen rampe, ellers 1 + retningen oppover (0..3)
 var keep := PackedByteArray()        # 1 = borgen
 var spawn := PackedByteArray()       # 1 = her kommer horden inn
-var wall := PackedFloat32Array()     # murens hp, 0 = ingen mur
-var links := PackedByteArray()       # bit k = terrenget lar deg gå til nabo k (murer ikke regnet med)
+var links := PackedByteArray()       # bit k = terrenget alene lar deg gå til nabo k (uten byggebiter)
+var piece := PackedByteArray()       # byggebit i ruten (P_*)
+var wall := PackedFloat32Array()     # hp på biter som kan knuses (alt unntatt trapp), 0 = ingen
+var wall_max := PackedFloat32Array() # full hp (til hp-strek)
+var stair := PackedByteArray()       # trapp: 1 + retningen oppover
+var gate_open := PackedByteArray()
+var tower_at := PackedInt32Array()   # tårnrute -> tårnets øvre venstre rute (-1 = ikke tårn)
+var towers := PackedInt32Array()     # alle tårn (øvre venstre rute)
+var eh := PackedByteArray()          # effektiv høyde (terreng + løft fra bit)
+var plinks := PackedByteArray()      # lovlige steg med byggebiter (vandrere, enheter)
+var blinks := PackedByteArray()      # lovlige steg for murbrytere (biter kan brytes gjennom)
 var nb := PackedInt32Array()         # forskyvning i tabellen for hver av de 8 retningene
 
 var keep_rect := Rect2i()
@@ -34,12 +52,22 @@ var keep_center := Vector2.ZERO
 var spawns: Array[Rect2i] = []
 var ramp_rects: Array = []           # [Rect2i, retning oppover, lav høyde] (til tegning)
 var test_wall := Rect2i()            # forhåndsmur for testen (tasten G)
-var wall_hp := 300.0
+
+const P_NONE := 0
+const P_PALISADE := 1
+const P_STONE := 2
+const P_STAIRS := 3
+const P_GATE := 4
+const P_TOWER := 5
+const PIECE_KEYS := ["", "palisade", "stone_wall", "stairs", "gate", "tower"]
+const PIECES_PATH := "res://data/pieces.json"
+static var _defs: Dictionary = {}
 
 var walls_version := 0               # øker når en mur bygges/rives/knuses
 var wall_hp_version := 0            # øker når en mur tar skade (bare for tegning)
 var walls_changed := false           # en mur ble bygget: veikartene må bygges helt på nytt
 var opened := PackedInt32Array()     # murer som forsvant (knust/revet): veikartene oppdateres bare rundt dem
+var placed := PackedInt32Array()     # ruter der biter nettopp ble bygget (enheter der må flyttes ut)
 var walls_broken := 0
 
 
@@ -76,7 +104,19 @@ func _build(d: Dictionary) -> void:
 	spawn.fill(0)
 	wall.resize(cells)
 	wall.fill(0.0)
-	wall_hp = float(d.get("wall_hp", 300.0))
+	wall_max.resize(cells)
+	wall_max.fill(0.0)
+	piece.resize(cells)
+	piece.fill(P_NONE)
+	stair.resize(cells)
+	stair.fill(0)
+	gate_open.resize(cells)
+	gate_open.fill(0)
+	tower_at.resize(cells)
+	tower_at.fill(-1)
+	eh.resize(cells)
+	plinks.resize(cells)
+	blinks.resize(cells)
 	nb.resize(8)
 	for k in 8:
 		nb[k] = int(DY[k]) * gw + int(DX[k])
@@ -104,6 +144,10 @@ func _build(d: Dictionary) -> void:
 		_fill(spawn, r, 1)
 	test_wall = _rect(d.get("test_wall", [0, 0, 0, 0]))
 	_compute_links()
+	for c in cells:
+		eh[c] = height[c]
+	for c in cells:
+		_piece_links(c)
 
 
 func _rect(a: Array) -> Rect2i:
@@ -186,6 +230,122 @@ func _step_ok(a: int, b: int, k: int) -> bool:
 	return false
 
 
+# --- Byggebiter: data ---------------------------------------------------------------
+
+static func defs() -> Dictionary:
+	if _defs.is_empty():
+		var f := FileAccess.open(PIECES_PATH, FileAccess.READ)
+		if f != null:
+			var d: Variant = JSON.parse_string(f.get_as_text())
+			if d is Dictionary:
+				_defs = d
+	return _defs
+
+
+static func piece_def(kind: int) -> Dictionary:
+	var d: Dictionary = defs().get(PIECE_KEYS[kind], {})
+	return d
+
+
+static func piece_size(kind: int) -> int:
+	return int(piece_def(kind).get("size", 1))
+
+
+static func piece_label(kind: int) -> String:
+	return str(piece_def(kind).get("label", PIECE_KEYS[kind]))
+
+
+# --- Byggebiter: regler for å gå ---------------------------------------------------------
+
+# Stenger ruten helt (ingen kan stå der): palisade og stengt port.
+func blocks(c: int) -> bool:
+	var p := piece[c]
+	return p == P_PALISADE or (p == P_GATE and gate_open[c] == 0)
+
+
+# Biter murbrytere må slå seg gjennom (åpen port er fri vei).
+func breakable(c: int) -> bool:
+	return wall[c] > 0.0 and not (piece[c] == P_GATE and gate_open[c] == 1)
+
+
+func _lift(c: int) -> int:
+	var p := piece[c]
+	if p == P_STONE:
+		return 1
+	if p == P_TOWER:
+		return 2
+	return 0
+
+
+func _eramp(c: int) -> int:
+	return stair[c] if stair[c] != 0 else ramp[c]
+
+
+# Rett steg a -> b (retning k 0..3) med byggebiter og effektiv høyde.
+func _step_eff(a: int, b: int, k: int) -> bool:
+	var dh := int(eh[b]) - int(eh[a])
+	if dh == 0:
+		return true
+	if dh == 1:
+		return _eramp(a) == 1 + k or (piece[b] == P_TOWER and piece[a] == P_STONE)
+	if dh == -1:
+		return _eramp(b) == 1 + ((k + 2) % 4) or (piece[a] == P_TOWER and piece[b] == P_STONE)
+	return false
+
+
+# Regner plinks og blinks for én rute (kalles for ruten og naboene når en bit endres).
+func _piece_links(c: int) -> void:
+	var x := c % gw
+	var y := c / gw
+	var pm := 0
+	var bm := 0
+	var ok_c := chasm[c] == 0 and not blocks(c)
+	for k in 4:
+		var nx: int = x + int(DX[k])
+		var ny: int = y + int(DY[k])
+		if nx < 0 or ny < 0 or nx >= gw or ny >= gh:
+			continue
+		var n := c + nb[k]
+		var p_ok := ok_c and chasm[n] == 0 and not blocks(n) and _step_eff(c, n, k)
+		if p_ok:
+			pm |= 1 << k
+		if wall[c] > 0.0 or wall[n] > 0.0:
+			if (links[c] & (1 << k)) != 0:
+				bm |= 1 << k
+		elif p_ok:
+			bm |= 1 << k
+	for k in range(4, 8):
+		var nx: int = x + int(DX[k])
+		var ny: int = y + int(DY[k])
+		if nx < 0 or ny < 0 or nx >= gw or ny >= gh:
+			continue
+		var n := c + nb[k]
+		var m1 := y * gw + nx
+		var m2 := ny * gw + x
+		if not ok_c or chasm[n] == 1 or chasm[m1] == 1 or chasm[m2] == 1:
+			continue
+		if blocks(n) or blocks(m1) or blocks(m2):
+			continue
+		var h := eh[c]
+		if eh[n] != h or eh[m1] != h or eh[m2] != h:
+			continue
+		pm |= 1 << k
+		if wall[c] <= 0.0 and wall[n] <= 0.0 and wall[m1] <= 0.0 and wall[m2] <= 0.0:
+			bm |= 1 << k
+	plinks[c] = pm
+	blinks[c] = bm
+
+
+func _refresh_area(x0: int, y0: int, x1: int, y1: int) -> void:
+	for y in range(maxi(y0 - 1, 0), mini(y1 + 2, gh)):
+		for x in range(maxi(x0 - 1, 0), mini(x1 + 2, gw)):
+			var c := y * gw + x
+			eh[c] = height[c] + _lift(c)
+	for y in range(maxi(y0 - 1, 0), mini(y1 + 2, gh)):
+		for x in range(maxi(x0 - 1, 0), mini(x1 + 2, gw)):
+			_piece_links(y * gw + x)
+
+
 # --- Hjelpere -------------------------------------------------------------------
 
 func cell_at(p: Vector2) -> int:
@@ -198,15 +358,7 @@ func cell_center(c: int) -> Vector2:
 	return Vector2((c % gw) + 0.5, (c / gw) + 0.5) * TILE
 
 
-func dir_index(dx: int, dy: int) -> int:
-	for k in 8:
-		if int(DX[k]) == dx and int(DY[k]) == dy:
-			return k
-	return -1
-
-
-# Kan en enhet gå fra rute a til rute b (naboer, også skrått)? Murer stopper alle.
-# Står enheten selv i en mur (muren ble bygget oppå den), får den gå ut.
+# Kan en enhet gå fra rute a til rute b (naboer, også skrått)? Byggebiter og høyde regnes med.
 func can_move(a: int, b: int) -> bool:
 	if a == b:
 		return true
@@ -218,42 +370,146 @@ func can_move(a: int, b: int) -> bool:
 		return false
 	if dx == 0 or dy == 0:
 		var k := 0 if dx == 1 else (2 if dx == -1 else (1 if dy == 1 else 3))
-		return (links[a] & (1 << k)) != 0 and wall[b] <= 0.0
+		return (plinks[a] & (1 << k)) != 0
+	var kd := 4 if (dx == 1 and dy == 1) else (5 if dx == -1 and dy == 1 else (6 if dx == -1 else 7))
+	if (plinks[a] & (1 << kd)) != 0:
+		return true
 	# Skrått: gå via en av de to rette nabo-rutene
 	var m1 := a + dx
 	var m2 := a + dy * gw
 	return (can_move(a, m1) and can_move(m1, b)) or (can_move(a, m2) and can_move(m2, b))
 
 
-func can_build_wall(c: int) -> bool:
-	return c >= 0 and c < cells and chasm[c] == 0 and keep[c] == 0 and spawn[c] == 0
+# Står det en bit her som en fiende på bakken ikke kan være inni? (palisade, stengt port, mur, tårn)
+func occupied(c: int) -> bool:
+	return blocks(c) or piece[c] == P_STONE or piece[c] == P_TOWER
 
 
-func set_wall(c: int, on: bool) -> bool:
-	if on and not can_build_wall(c):
+# --- Bygge og rive -------------------------------------------------------------------
+
+# Kan biten bygges her? Returnerer retningen for trapp (0..3), 0 for andre biter, eller -1 = nei.
+# Tårn: c er øvre venstre rute av 2x2.
+func can_place(kind: int, c: int) -> int:
+	if c < 0 or c >= cells:
+		return -1
+	var size := piece_size(kind)
+	var x0 := c % gw
+	var y0 := c / gw
+	if x0 + size > gw or y0 + size > gh:
+		return -1
+	var h := height[c]
+	for y in range(y0, y0 + size):
+		for x in range(x0, x0 + size):
+			var q := y * gw + x
+			if chasm[q] == 1 or keep[q] == 1 or spawn[q] == 1:
+				return -1
+			# En port kan settes inn i en mur eller palisade (erstatter den)
+			if piece[q] != P_NONE and not (kind == P_GATE and (piece[q] == P_PALISADE or piece[q] == P_STONE)):
+				return -1
+			if kind != P_PALISADE and kind != P_GATE and ramp[q] != 0:
+				return -1
+			if height[q] != h:
+				return -1
+	if kind == P_STAIRS:
+		# Trappa peker mot en nabo ett nivå opp: mur eller tårn først, ellers klippe
+		var best := -1
+		for k in 4:
+			var nx: int = x0 + int(DX[k])
+			var ny: int = y0 + int(DY[k])
+			if nx < 0 or ny < 0 or nx >= gw or ny >= gh:
+				continue
+			var n := c + nb[k]
+			if chasm[n] == 1 or blocks(n) or int(eh[n]) != int(h) + 1:
+				continue
+			if piece[n] == P_STONE or piece[n] == P_TOWER:
+				return k
+			if best < 0:
+				best = k
+		return best
+	return 0
+
+
+func place_piece(kind: int, c: int) -> bool:
+	var dirn := can_place(kind, c)
+	if dirn < 0:
 		return false
-	var v := wall_hp if on else 0.0
-	if wall[c] == v:
-		return false
-	wall[c] = v
+	var size := piece_size(kind)
+	var hp := float(piece_def(kind).get("hp", 0))
+	var x0 := c % gw
+	var y0 := c / gw
+	for y in range(y0, y0 + size):
+		for x in range(x0, x0 + size):
+			var q := y * gw + x
+			piece[q] = kind
+			wall[q] = hp
+			wall_max[q] = hp
+			gate_open[q] = 0
+			stair[q] = (1 + dirn) if kind == P_STAIRS else 0
+			tower_at[q] = c if kind == P_TOWER else -1
+			placed.append(q)
+	if kind == P_TOWER:
+		towers.append(c)
+	_refresh_area(x0, y0, x0 + size - 1, y0 + size - 1)
 	walls_version += 1
-	if on:
-		walls_changed = true
-	else:
-		opened.append(c)
+	walls_changed = true
 	return true
 
 
-# Skade fra en murbryter. Returnerer true hvis muren knuste (da må veikartene bygges på nytt).
+# Fjerner biten i ruten (hele tårnet hvis det er et tårn).
+func remove_piece(c: int) -> bool:
+	var kind := piece[c]
+	if kind == P_NONE:
+		return false
+	var x0 := c % gw
+	var y0 := c / gw
+	var size := 1
+	if kind == P_TOWER:
+		var a := tower_at[c]
+		x0 = a % gw
+		y0 = a / gw
+		size = 2
+		var ti := towers.find(a)
+		if ti >= 0:
+			towers.remove_at(ti)
+	for y in range(y0, y0 + size):
+		for x in range(x0, x0 + size):
+			var q := y * gw + x
+			piece[q] = P_NONE
+			wall[q] = 0.0
+			wall_max[q] = 0.0
+			stair[q] = 0
+			gate_open[q] = 0
+			tower_at[q] = -1
+			if kind != P_STAIRS:
+				opened.append(q)
+	_refresh_area(x0, y0, x0 + size - 1, y0 + size - 1)
+	walls_version += 1
+	if kind == P_STAIRS:
+		walls_changed = true    # en trapp borte kan gjøre veier lengre: bygg alt på nytt
+	return true
+
+
+func toggle_gate(c: int) -> bool:
+	if piece[c] != P_GATE:
+		return false
+	gate_open[c] = 1 - gate_open[c]
+	_refresh_area(c % gw, c / gw, c % gw, c / gw)
+	walls_version += 1
+	if gate_open[c] == 1:
+		opened.append(c)
+	else:
+		walls_changed = true
+	return true
+
+
+# Skade fra en murbryter. Returnerer true hvis biten knuste.
 func damage_wall(c: int, dmg: float) -> bool:
 	if wall[c] <= 0.0:
 		return false
 	wall[c] -= dmg
 	wall_hp_version += 1
 	if wall[c] <= 0.0:
-		wall[c] = 0.0
 		walls_broken += 1
-		walls_version += 1
-		opened.append(c)
+		remove_piece(c)
 		return true
 	return false

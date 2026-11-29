@@ -1,0 +1,15 @@
+{
+	"note": "Building pieces. hp = how much breakers must break; lift = how many height levels the top is above the ground (soldiers stand there); size = cells per side. Costs are not used in the field test yet.",
+	"palisade": {"label": "Palisade", "hp": 160, "lift": 0, "size": 1, "cost": {"timber": 5}},
+	"stone_wall": {"label": "Stone wall", "hp": 500, "lift": 1, "size": 1, "cost": {"stone": 10}},
+	"stairs": {"label": "Stairs", "hp": 0, "lift": 0, "size": 1, "cost": {"stone": 4}},
+	"gate": {"label": "Gate", "hp": 300, "lift": 0, "size": 1, "cost": {"timber": 20}},
+	"tower": {"label": "Archer tower", "hp": 700, "lift": 2, "size": 2, "cost": {"stone": 40, "timber": 20},
+		"range": 190, "cooldown": 0.45, "damage": 6},
+	"height_bonus": {
+		"note": "Shooting down: per level above the target. Shooting up: per level below the target.",
+		"range_per_level": 0.15,
+		"damage_per_level": 0.10,
+		"damage_up_per_level": -0.10
+	}
+}

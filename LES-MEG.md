@@ -37,33 +37,38 @@ Horden går rundt murene hvis den finner en åpning, og slår seg gjennom hvis v
 - Minikartet nede til høyre: klikk eller dra for å hoppe dit.
 - **Space**: pause. **1 / 2 / 3**: fart 1x / 2x / 3x. **Esc**: pausemeny (Resume / Main menu).
 
-## Grunnmuren for slagmarken (testgren `feature/battlefield-foundation`)
-Dette er nytt grunnlag for slaget med **høyde**: bakke, forhøyning og høyt terreng, klipper og kløfter som horden
-ikke kommer over, og ramper som kobler nivåene. Det gamle slaget (Thornwick Ford) bruker fortsatt det flate kartet;
-det flyttes over til dette i neste steg.
+## Slagmarken med høyde og byggebiter (Field test)
+Nytt grunnlag for slaget med **høyde**: bakke, forhøyning og høyt terreng, klipper og kløfter som horden ikke kommer
+over, og ramper som kobler nivåene. Nå også **byggebiter**. Det gamle slaget (Thornwick Ford) bruker fortsatt det
+flate kartet; det flyttes over til dette senere.
 
 **Starte:** F5 → hovedmenyen → **Field test (dev)**. Kartet er en lang dal fra øst, en kløft med én bru, en haug
 med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000 fiender kommer fra østenden
 (lilla = vandrere, rosa = murbrytere). Når de når borgen, kommer de inn igjen i øst.
 
-**Taster:**
-- **WASD** / piltaster / musa mot kanten / hold midtre museknapp: flytt kameraet. **Hjulet**: zoom (holdes innenfor kartet).
+**Byggebiter** (knappene nede, eller tastene):
+- **Z Palisade**: billig tregjerde. Stenger veien, ingen kan stå på den.
+- **X Steinmur**: sterk, og hevet ett nivå: en **murgang** på toppen der soldater skal kunne stå (kommer i neste steg).
+- **C Trapp**: legges inntil en mur, et tårn eller en klippe ett nivå opp, og peker selv mot den. Pass på: horden kan
+  også bruke trappa hvis den kommer til den.
+- **V Port**: klikk på en port for å åpne/lukke. Åpen port = horden går rett gjennom. Kan settes inn i en mur.
+- **B Bueskyttertårn** (2x2): hevet to nivåer, skyter av seg selv. Ringen viser rekkevidden; høyere = lengre og hardere.
+- **Venstre dra** = bygg en rett linje (palisade og mur). **Høyre dra** = riv. Grønt = kan bygges, rødt = nei.
+
+**Andre taster:**
+- **WASD** / piltaster / musa mot kanten / hold midtre museknapp: flytt kameraet. **Hjulet**: zoom.
 - **Space**: pause. **1 / 2 / 3**: fart. Dalen er lang, så bruk 3x for å se dem komme fram.
-- **Venstre museknapp (dra)**: bygg murbiter. **Høyre (dra)**: riv. Veikartene bygges på nytt når du slipper knappen.
-- **G**: mur over toppen av rampen av/på (stenger borgen helt inne). **R**: riv alle murer.
+- **G**: steinmur over toppen av rampen av/på. **R**: riv alt.
 - **F**: vis veikartet: av / vandrere (blå piler) / murbrytere (oransje piler).
 - **Pg Up / Pg Down**: flere / færre fiender (500 om gangen). **Esc**: tilbake til menyen.
 
 **Se etter:**
-- Leses høyden? Høyere = lysere, mørk klippevegg på sørsiden, skygge mot øst. Kløfta er svart.
-- Går horden gjennom dalen, over brua og opp rampen, aldri utfor eller opp klipper?
-- Trykk **G** og vent: vandrerne stiller seg langs muren nærmest borgen og køen bygger seg nedover rampen (de slår
-  aldri på muren). Murbryterne går rett på det billigste stedet og slår hull. Da strømmer resten gjennom.
-- Bygg en mur over brua: vandrerne samler seg ved brua, murbryterne slår seg gjennom der.
-- Teksten øverst viser bilder per sekund (FPS), hvor lang tid logikken tar, og hvor lenge veikartene brukte på å bygges.
-  Når en mur **bygges**, regnes veikartene ut på nytt (rundt 0,1 sekund, et lite hakk når du slipper museknappen).
-  Når en mur **knuses eller rives**, oppdateres bare området rundt hullet, litt per bilde, så det skal ikke hakke.
-
+- Leses høyden og bitene? Mur og tårn har lys topp og mørk vegg mot sør.
+- Stenger du dalen helt med palisade, samler vandrerne seg der, og murbryterne slår hull. Åpner du en port,
+  strømmer de gjennom.
+- Bygg en liten borg øverst på rampen: mur, tårn inntil muren, trapp innenfra. Tårnene skyter når horden kommer nær.
+- Legg en trapp på **utsiden** av en mur: vandrerne går opp trappa, bortover murgangen og inn. Det er meningen.
+- Det skal ikke hakke når du bygger eller når noe knuses (veikartene regnes ut litt per bilde i bakgrunnen).
 ## Det jeg vil vite fra deg
 - Føles det riktig å bygge og flytte regimenter? Noe som er tungvint?
 - Er nettene for lange, for lette eller for vanskelige? (Min automatiske test med et enkelt forsvar klarer 8 av 10.)

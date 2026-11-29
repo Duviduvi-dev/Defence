@@ -46,6 +46,7 @@ var ubuf := PackedFloat32Array()
 var frame := 0
 var time := 0.0
 var reached := 0                    # fiender som nådde borgen
+var kills := 0                      # fiender drept (tårn, senere soldater og feller)
 
 # Nærhetsrutenett: nøkkel = lag * celler + rute
 var _hw := 0
@@ -130,6 +131,18 @@ func remove(i: int) -> void:
 	free_list.append(i)
 
 
+## Skade på en enhet. Returnerer true hvis den døde.
+func damage(i: int, dmg: float) -> bool:
+	if alive[i] == 0:
+		return false
+	hp[i] -= dmg
+	if hp[i] <= 0.0:
+		kills += 1
+		remove(i)
+		return true
+	return false
+
+
 func clear() -> void:
 	for i in n_hi:
 		remove(i)
@@ -160,7 +173,7 @@ func _move_horde(i: int, dt: float) -> void:
 	var f := breaker_field if k == K_BREAKER else walker_field
 	var nx := f.next[c]
 	# Murbryter: står den inntil muren den vil gjennom, slår den på den i stedet for å gå
-	if k == K_BREAKER and nx >= 0 and t.wall[nx] > 0.0:
+	if k == K_BREAKER and nx >= 0 and t.breakable(nx):
 		if p.distance_squared_to(t.cell_center(nx)) < Terrain.TILE * Terrain.TILE * 0.85:
 			t.damage_wall(nx, float(WALL_DPS[k]) * dt)
 			return
@@ -286,18 +299,24 @@ func find_nearest(p: Vector2, on_team: int, r_cells: int, max_d2: float) -> int:
 	return best
 
 
-# Murer bygget oppå enheter: flytt dem ut til nærmeste ledige naborute.
-func evict_from_walls() -> void:
+# Biter bygget oppå enheter: flytt dem ut til nærmeste ledige naborute. Bare rutene som nettopp ble bygget
+# (enheter som har gått opp en trapp og står på en murgang, skal få stå).
+func evict_from(placed: PackedInt32Array) -> void:
+	if placed.is_empty():
+		return
+	var mark := {}
+	for c in placed:
+		mark[c] = true
 	for i in n_hi:
 		if alive[i] == 0:
 			continue
 		var c := t.cell_at(pos[i])
-		if t.wall[c] <= 0.0:
+		if not mark.has(c) or not t.occupied(c):
 			continue
 		var best := -1
 		for k in 8:
 			var n := c + t.nb[k]
-			if n >= 0 and n < t.cells and t.wall[n] <= 0.0 and t.chasm[n] == 0 and (t.links[c] & (1 << k)) != 0:
+			if n >= 0 and n < t.cells and not t.occupied(n) and t.chasm[n] == 0 and (t.links[c] & (1 << k)) != 0:
 				if best < 0 or walker_field.dist[n] < walker_field.dist[best]:
 					best = n
 		if best >= 0:

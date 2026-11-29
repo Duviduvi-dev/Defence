@@ -1,23 +1,29 @@
 extends Node2D
-## Testscene for slagmarkens grunnmur: kart med høyde, kamera, enhetsmotoren og de to veikartene.
+## Testscene for slagmarken: kart med høyde, kamera, enhetsmotoren, de to veikartene og byggebitene.
 ## Noen tusen plassholder-fiender (vandrere + noen få murbrytere) marsjerer fra østenden, gjennom dalen,
 ## over brua, opp rampen og til borgen. Når de når borgen, kommer de inn igjen i østenden.
 ##
-## Taster: venstreklikk/dra = bygg mur, høyreklikk/dra = riv mur, G = mur over rampen av/på, R = riv alle murer,
-## F = vis veikart (av / vandrere / murbrytere), Space = pause, 1/2/3 = fart, Pg Up/Pg Down = flere/færre enheter,
-## Esc = tilbake til menyen.
+## Bygg: Z palisade, X steinmur, C trapp, V port, B bueskyttertårn (eller knappene nede).
+## Venstre dra = bygg en rett linje (palisade/mur), venstreklikk = trapp/port/tårn, klikk på en port = åpne/lukk.
+## Høyre dra = riv. G = steinmur over rampen av/på, R = riv alt. F = vis veikart (av / vandrere / murbrytere).
+## Space = pause, 1/2/3 = fart, Pg Up/Pg Down = flere/færre enheter, Esc = menyen.
 
 const MAP_PATH := "res://data/maps/valley_test.json"
 const BREAKER_SHARE := 0.04
 const SPAWN_RATE := 160.0           # nye fiender per sekund til vi har nok
 const FIELD_NAMES := ["off", "walkers", "breakers"]
-const FIELD_BUDGET := 600           # så mange ruter per bilde i den lokale veikart-oppdateringen
+const FIELD_BUDGET := 600           # ruter per bilde i den lokale veikart-oppdateringen (bit som forsvant)
+const BUILD_MS := 3.0               # millisekunder per bilde per veikart til full ombygging (bit bygget)
+const TOOLS := [Terrain.P_PALISADE, Terrain.P_STONE, Terrain.P_STAIRS, Terrain.P_GATE, Terrain.P_TOWER]
+const TOOL_KEYS := [KEY_Z, KEY_X, KEY_C, KEY_V, KEY_B]
+const TOOL_KEY_NAMES := ["Z", "X", "C", "V", "B"]
 
 var t: Terrain
 var no_wall: FlowField
 var walkers: FlowField
 var breakers: FlowField
 var eng: UnitEngine
+var towers: Towers
 var view: TerrainView
 var cam: BattleCamera
 
@@ -25,35 +31,48 @@ var target_units := 3000
 var speed := 1
 var paused := false
 var show_field := 0
-var rebuild_ms := 0.0
-var update_ms_peak := 0.0           # lengste lokale veikart-oppdatering i ett bilde (mur som forsvant)
+var tool := Terrain.P_STONE
+var rebuild_ms := 0.0               # siste fulle ombygging (begge veikart), samlet tid
+var rebuild_frames := 0             # ... fordelt over så mange bilder
+var update_ms_peak := 0.0           # lengste lokale veikart-oppdatering i ett bilde
+var field_frame_peak := 0.0         # lengste veikart-arbeid i ett bilde, alt regnet med
 
 var _unit_mm: MultiMesh
+var _arrow_mm: MultiMesh
 var _overlay: Node2D
 var _hud: Label
+var _tool_buttons: Array[Button] = []
 var _hud_timer := 0.0
 var _spawn_acc := 0.0
-var _paint := 0                     # 1 = bygger, -1 = river, 0 = ingenting
-var _last_paint := -1
+var _drag := 0                      # 1 = drar en linje, -1 = river, 0 = ingenting
+var _drag_start := -1
+var _last_remove := -1
 var _logic_ms := 0.0
 var _logic_peak := 0.0
+var _sync_fields := false           # testmodus: bygg veikart ferdig med en gang
 var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.seed = 12345
+	_sync_fields = Session.shot_dir != ""
 	t = Terrain.load_map(MAP_PATH)
 	no_wall = FlowField.new(t, FlowField.Mode.NO_WALL)
 	walkers = FlowField.new(t, FlowField.Mode.WALKER)
 	breakers = FlowField.new(t, FlowField.Mode.BREAKER)
 	no_wall.build()
+	walkers.no_wall_dist = no_wall.dist
+	walkers.build()
+	breakers.build()
+	rebuild_ms = walkers.build_ms + breakers.build_ms
 	eng = UnitEngine.new(t, walkers, breakers)
-	_rebuild_fields()
+	towers = Towers.new(t, eng)
 
 	view = TerrainView.new()
 	add_child(view)
 	view.setup(t)
 
+	var world_box := AABB(Vector3(-100, -100, -1), Vector3(t.world_size.x + 200, t.world_size.y + 200, 2))
 	var quad := QuadMesh.new()
 	quad.size = Vector2(1, 1)
 	_unit_mm = MultiMesh.new()
@@ -63,11 +82,22 @@ func _ready() -> void:
 	_unit_mm.instance_count = UnitEngine.MAX_UNITS
 	_unit_mm.buffer = eng.ubuf
 	# Enhetene kan være hvor som helst på kartet; ellers skjuler Godot alle når startstedet er utenfor bildet
-	_unit_mm.custom_aabb = AABB(Vector3(-100, -100, -1), Vector3(t.world_size.x + 200, t.world_size.y + 200, 2))
+	_unit_mm.custom_aabb = world_box
 	_unit_mm.visible_instance_count = 0
 	var mmi := MultiMeshInstance2D.new()
 	mmi.multimesh = _unit_mm
 	add_child(mmi)
+	_arrow_mm = MultiMesh.new()
+	_arrow_mm.transform_format = MultiMesh.TRANSFORM_2D
+	_arrow_mm.mesh = quad
+	_arrow_mm.instance_count = Towers.PR_MAX
+	_arrow_mm.buffer = towers.pbuf
+	_arrow_mm.custom_aabb = world_box
+	_arrow_mm.visible_instance_count = 0
+	var ami := MultiMeshInstance2D.new()
+	ami.multimesh = _arrow_mm
+	ami.modulate = Color(1.0, 0.92, 0.6)
+	add_child(ami)
 
 	_overlay = Node2D.new()
 	_overlay.draw.connect(_draw_overlay)
@@ -77,18 +107,10 @@ func _ready() -> void:
 	add_child(cam)
 	cam.setup(t.world_size)
 	cam.make_current()
-	cam.look_at_point(t.keep_center + Vector2(900, 0), 0.6)
+	cam.look_at_point(t.keep_center + Vector2(700, 0), 0.7)
 
-	var layer := CanvasLayer.new()
-	add_child(layer)
-	_hud = Label.new()
-	_hud.position = Vector2(10, 8)
-	_hud.add_theme_font_size_override("font_size", 15)
-	_hud.add_theme_color_override("font_outline_color", Color.BLACK)
-	_hud.add_theme_constant_override("outline_size", 5)
-	layer.add_child(_hud)
-
-	print("FIELD TEST: map %dx%d tiles, field rebuild %.1f ms (walkers %.1f, breakers %.1f), no-wall map %.1f ms" % [
+	_build_ui()
+	print("FIELD TEST: map %dx%d tiles, full route rebuild %.1f ms (walkers %.1f, breakers %.1f), no-wall map %.1f ms" % [
 		t.gw, t.gh, rebuild_ms, walkers.build_ms, breakers.build_ms, no_wall.build_ms])
 	if Session.shot_dir != "":
 		cam.input_enabled = false
@@ -98,17 +120,51 @@ func _ready() -> void:
 		_bench_run()
 
 
-func _rebuild_fields() -> void:
-	var t0 := Time.get_ticks_usec()
-	walkers.build(no_wall.dist)
-	breakers.build()
-	t.walls_changed = false
-	t.opened.clear()
-	eng.evict_from_walls()
-	rebuild_ms = (Time.get_ticks_usec() - t0) / 1000.0
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_hud = Label.new()
+	_hud.position = Vector2(10, 8)
+	_hud.add_theme_font_size_override("font_size", 15)
+	_hud.add_theme_color_override("font_outline_color", Color.BLACK)
+	_hud.add_theme_constant_override("outline_size", 5)
+	layer.add_child(_hud)
+	var bar := HBoxContainer.new()
+	bar.anchor_top = 1.0
+	bar.anchor_bottom = 1.0
+	bar.offset_left = 10
+	bar.offset_top = -46
+	bar.offset_bottom = -10
+	bar.add_theme_constant_override("separation", 6)
+	layer.add_child(bar)
+	for m in TOOLS.size():
+		var kind: int = TOOLS[m]
+		var b := Button.new()
+		b.text = "%s [%s]" % [Terrain.piece_label(kind), TOOL_KEY_NAMES[m]]
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 15)
+		b.pressed.connect(func() -> void: _set_tool(kind))
+		bar.add_child(b)
+		_tool_buttons.append(b)
+	var hint := Label.new()
+	hint.text = "   Right drag: remove   Click a gate: open / close"
+	hint.add_theme_font_size_override("font_size", 14)
+	hint.add_theme_color_override("font_outline_color", Color.BLACK)
+	hint.add_theme_constant_override("outline_size", 4)
+	bar.add_child(hint)
+	_set_tool(tool)
 
 
-# Ett steg i simuleringen: nye fiender inn i østenden, flytt alle, bygg veikart på nytt hvis en mur knuste.
+func _set_tool(kind: int) -> void:
+	tool = kind
+	for m in TOOLS.size():
+		_tool_buttons[m].set_pressed_no_signal(TOOLS[m] == kind)
+
+
+# --- Simulering ----------------------------------------------------------------------
+
+# Ett steg: nye fiender inn i østenden, flytt alle, tårnene skyter.
 func _sim_step(dt: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	_spawn_acc += dt * SPAWN_RATE
@@ -118,24 +174,35 @@ func _sim_step(dt: float) -> void:
 	if eng.count >= target_units:
 		_spawn_acc = 0.0
 	eng.step(dt)
-	if Session.shot_dir != "" or Session.autotest:
+	towers.step(dt)
+	if _sync_fields:
 		_update_fields()   # testmodus: simuleringen kjører uten bilder, så oppdater per steg
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
 	_logic_ms = lerpf(_logic_ms, ms, 0.05)
 	_logic_peak = maxf(_logic_peak * 0.999, ms)
 
 
-# Bygget mur: alt bygges på nytt (når musa slippes). Mur som forsvant: bare lokalt, litt per bilde, så det ikke hakker.
+# Bit bygget: full ombygging i bakgrunnen, litt per bilde (enhetene bruker det gamle kartet så lenge).
+# Bit som forsvant: bare lokalt rundt hullet, også litt per bilde. Ingen av delene skal gi hakk.
 func _update_fields() -> void:
-	if t.walls_changed:
-		if _paint == 0:
-			_rebuild_fields()
-		return
+	var t0 := Time.get_ticks_usec()
+	if t.walls_changed and _drag == 0:
+		t.walls_changed = false
+		t.opened.clear()            # tas med i ombyggingen
+		walkers.request_build()
+		breakers.request_build()
+		eng.evict_from(t.placed)
+		t.placed.clear()
 	if t.opened.size() > 0:
 		for c in t.opened:
 			walkers.wall_removed(c)
 			breakers.wall_removed(c)
 		t.opened.clear()
+		# En ombygging som var i gang, har kanskje regnet med biten som nå er borte: start den på nytt
+		if walkers.building:
+			walkers.request_build()
+		if breakers.building:
+			breakers.request_build()
 	var ms := 0.0
 	if walkers.busy():
 		walkers.update_step(FIELD_BUDGET)
@@ -145,8 +212,17 @@ func _update_fields() -> void:
 		ms += breakers.update_ms
 	if ms > 0.0:
 		update_ms_peak = maxf(update_ms_peak, ms)
-	if walkers.needs_full:
-		_rebuild_fields()
+	var budget := 1.0e9 if _sync_fields else BUILD_MS
+	var was_building := walkers.building or breakers.building
+	walkers.step_build(budget)
+	breakers.step_build(budget)
+	if was_building and not walkers.building and not breakers.building:
+		rebuild_ms = walkers.build_ms + breakers.build_ms
+		rebuild_frames = maxi(walkers.build_frames, breakers.build_frames)
+	if walkers.needs_full and not walkers.building:
+		walkers.request_build()
+	if not _sync_fields:
+		field_frame_peak = maxf(field_frame_peak, (Time.get_ticks_usec() - t0) / 1000.0)
 
 
 func _spawn_one() -> void:
@@ -159,17 +235,17 @@ func _spawn_one() -> void:
 
 
 func _process(delta: float) -> void:
-	if not paused and Session.shot_dir == "" and not Session.autotest:
+	if not paused and not _sync_fields:
 		var dt := minf(delta, 0.05)
 		for s in speed:
 			_sim_step(dt)
-	# Én gang per bilde (også på 3x og på pause), så den lokale oppdateringen aldri tar mer enn sitt budsjett
-	if Session.shot_dir == "" and not Session.autotest:
-		var u0 := Time.get_ticks_usec()
+	# Én gang per bilde (også på 3x og på pause), så veikart-arbeidet aldri tar mer enn sitt budsjett
+	if not _sync_fields:
 		_update_fields()
-		_logic_peak = maxf(_logic_peak, (Time.get_ticks_usec() - u0) / 1000.0)
 	_unit_mm.visible_instance_count = eng.n_hi
 	_unit_mm.buffer = eng.ubuf
+	_arrow_mm.visible_instance_count = towers.pr_count
+	_arrow_mm.buffer = towers.pbuf
 	_overlay.queue_redraw()
 	_hud_timer -= delta
 	if _hud_timer <= 0.0:
@@ -181,13 +257,14 @@ func _update_hud() -> void:
 	var lines: Array[String] = []
 	lines.append("FIELD TEST    FPS %d    Logic %.1f ms (peak %.1f)    Speed %dx%s" % [
 		Engine.get_frames_per_second(), _logic_ms, _logic_peak, speed, "   PAUSED" if paused else ""])
-	lines.append("Units %d / %d  (walkers %d, breakers %d)    Reached the keep %d    Walls broken %d" % [
-		eng.count, target_units, eng.count_kind[0], eng.count_kind[1], eng.reached, t.walls_broken])
-	var closed := " (keep closed off: walkers crowd at the wall)" if walkers.crowd_best.size() > 0 else ""
-	lines.append("Route maps: full rebuild %.0f ms (when a wall is built), wall gone update max %.1f ms per frame    Showing: %s%s" % [
-		rebuild_ms, update_ms_peak, FIELD_NAMES[show_field], closed])
-	lines.append("Left drag: build wall   Right drag: remove   G: wall across the ramp   R: remove all walls")
-	lines.append("F: show route map   Space: pause   1/2/3: speed   PgUp/PgDn: units   WASD/edge/middle drag: pan   Wheel: zoom   Esc: menu")
+	lines.append("Units %d / %d  (walkers %d, breakers %d)    Killed by towers %d    Reached the keep %d    Walls broken %d" % [
+		eng.count, target_units, eng.count_kind[0], eng.count_kind[1], eng.kills, eng.reached, t.walls_broken])
+	var closed := "   Keep closed off: walkers crowd at the wall" if walkers.crowd_best.size() > 0 else ""
+	var busy := "   (updating...)" if walkers.building or breakers.building else ""
+	lines.append("Route maps: rebuild %.0f ms spread over %d frames, max %.1f ms in one frame%s    Showing: %s%s" % [
+		rebuild_ms, rebuild_frames, field_frame_peak, busy, FIELD_NAMES[show_field], closed])
+	lines.append("G: stone wall across the ramp   R: remove everything   F: show route map   Space: pause   1/2/3: speed")
+	lines.append("PgUp/PgDn: units   WASD/edge/middle drag: pan   Wheel: zoom   Esc: menu")
 	_hud.text = "\n".join(lines)
 
 
@@ -196,20 +273,38 @@ func _update_hud() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	var mb := event as InputEventMouseButton
 	if mb != null:
-		if mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT:
+		var c := t.cell_at(get_global_mouse_position())
+		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				_paint = 1 if mb.button_index == MOUSE_BUTTON_LEFT else -1
-				_last_paint = -1
-				_paint_at(get_global_mouse_position())
-			else:
-				_paint = 0
+				if t.piece[c] == Terrain.P_GATE:
+					t.toggle_gate(c)
+				elif tool == Terrain.P_PALISADE or tool == Terrain.P_STONE:
+					_drag = 1
+					_drag_start = c
+				else:
+					t.place_piece(tool, _anchor_for(tool, get_global_mouse_position()))
+			elif _drag == 1:
+				for q in _line_cells(_drag_start, c):
+					t.place_piece(tool, q)
+				_drag = 0
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_drag = -1
+				_last_remove = -1
+				_remove_at(c)
+			elif _drag == -1:
+				_drag = 0
 		return
 	var mm := event as InputEventMouseMotion
-	if mm != null and _paint != 0:
-		_paint_at(get_global_mouse_position())
+	if mm != null and _drag == -1:
+		_remove_at(t.cell_at(get_global_mouse_position()))
 		return
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
+		return
+	var ti := TOOL_KEYS.find(key.keycode)
+	if ti >= 0:
+		_set_tool(TOOLS[ti])
 		return
 	match key.keycode:
 		KEY_SPACE:
@@ -226,8 +321,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_test_wall()
 		KEY_R:
 			for c in t.cells:
-				if t.wall[c] > 0.0:
-					t.set_wall(c, false)
+				if t.piece[c] != Terrain.P_NONE:
+					t.remove_piece(c)
 		KEY_PAGEUP:
 			target_units = mini(target_units + 500, UnitEngine.MAX_UNITS)
 		KEY_PAGEDOWN:
@@ -241,17 +336,45 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_tree().change_scene_to_file("res://main.tscn")
 
 
-# Bygg/riv langs musa. Dras det fort, fylles rutene mellom forrige og denne inn.
-func _paint_at(wp: Vector2) -> void:
-	var c := t.cell_at(wp)
-	if _last_paint >= 0 and _last_paint != c:
-		var a := t.cell_center(_last_paint)
+# Tårnet (2x2) legges med musa omtrent midt på.
+func _anchor_for(kind: int, wp: Vector2) -> int:
+	if Terrain.piece_size(kind) == 2:
+		return t.cell_at(wp - Vector2(Terrain.TILE, Terrain.TILE) * 0.5)
+	return t.cell_at(wp)
+
+
+# Rett linje fra a til b, låst til den lengste retningen (vannrett eller loddrett).
+func _line_cells(a: int, b: int) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	var ax := a % t.gw
+	var ay := a / t.gw
+	var bx := b % t.gw
+	var by := b / t.gw
+	if absi(bx - ax) >= absi(by - ay):
+		by = ay
+	else:
+		bx = ax
+	var n := maxi(absi(bx - ax), absi(by - ay))
+	var sx := signi(bx - ax)
+	var sy := signi(by - ay)
+	for s in n + 1:
+		out.append((ay + sy * s) * t.gw + ax + sx * s)
+	return out
+
+
+# Riv langs musa. Dras det fort, fylles rutene mellom forrige og denne inn.
+func _remove_at(c: int) -> void:
+	if _last_remove >= 0 and _last_remove != c:
+		var a := t.cell_center(_last_remove)
 		var b := t.cell_center(c)
 		var steps := int(a.distance_to(b) / (Terrain.TILE * 0.5)) + 1
 		for s in steps:
-			t.set_wall(t.cell_at(a.lerp(b, float(s) / steps)), _paint > 0)
-	t.set_wall(c, _paint > 0)
-	_last_paint = c
+			var q := t.cell_at(a.lerp(b, float(s) / steps))
+			if t.piece[q] != Terrain.P_NONE:
+				t.remove_piece(q)
+	if t.piece[c] != Terrain.P_NONE:
+		t.remove_piece(c)
+	_last_remove = c
 
 
 func _toggle_test_wall() -> void:
@@ -259,19 +382,24 @@ func _toggle_test_wall() -> void:
 	var all_on := true
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
-			if t.wall[y * t.gw + x] <= 0.0:
+			if t.piece[y * t.gw + x] != Terrain.P_STONE:
 				all_on = false
 	for y in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
-			t.set_wall(y * t.gw + x, not all_on)
+			var c := y * t.gw + x
+			if all_on:
+				t.remove_piece(c)
+			else:
+				t.place_piece(Terrain.P_STONE, c)
 
 
-# --- Tegning av veikart (debug) -----------------------------------------------------
+# --- Tegning: forhåndsvisning av bygging og veikart (debug) ---------------------------------------
 
 func _draw_overlay() -> void:
-	# Ruten under musa
-	var mc := t.cell_at(get_global_mouse_position())
-	_overlay.draw_rect(Rect2(t.cell_center(mc) - Vector2(12, 12), Vector2(24, 24)), Color(1, 1, 1, 0.35), false, 1.5)
+	var mp := get_global_mouse_position()
+	var mc := t.cell_at(mp)
+	if not _sync_fields:
+		_draw_build_preview(mp, mc)
 	if show_field == 0:
 		return
 	var f := walkers if show_field == 1 else breakers
@@ -305,6 +433,35 @@ func _draw_overlay() -> void:
 		_overlay.draw_arc(t.cell_center(u), 22.0, 0.0, TAU, 24, Color(1, 0.2, 0.2, 0.95), 3.0)
 
 
+func _draw_build_preview(mp: Vector2, mc: int) -> void:
+	var ok_col := Color(0.4, 1.0, 0.5, 0.45)
+	var bad_col := Color(1.0, 0.3, 0.25, 0.45)
+	if _drag == 1:
+		for q in _line_cells(_drag_start, mc):
+			var good := t.can_place(tool, q) >= 0
+			_overlay.draw_rect(Rect2(Vector2(q % t.gw, q / t.gw) * Terrain.TILE, Vector2.ONE * Terrain.TILE), ok_col if good else bad_col)
+		return
+	if _drag == -1:
+		return
+	if t.piece[mc] == Terrain.P_GATE:
+		_overlay.draw_rect(Rect2(Vector2(mc % t.gw, mc / t.gw) * Terrain.TILE, Vector2.ONE * Terrain.TILE), Color(1, 1, 0.5, 0.8), false, 2.0)
+		return
+	var a := _anchor_for(tool, mp)
+	var size := Terrain.piece_size(tool)
+	var dirn := t.can_place(tool, a)
+	var r := Rect2(Vector2(a % t.gw, a / t.gw) * Terrain.TILE, Vector2.ONE * Terrain.TILE * size)
+	_overlay.draw_rect(r, ok_col if dirn >= 0 else bad_col)
+	if tool == Terrain.P_STAIRS and dirn >= 0:
+		var c := r.get_center()
+		var d := Vector2(Terrain.DX[dirn], Terrain.DY[dirn])
+		_overlay.draw_line(c - d * 8.0, c + d * 8.0, Color.WHITE, 2.0)
+		_overlay.draw_circle(c + d * 8.0, 3.0, Color.WHITE)
+	if tool == Terrain.P_TOWER and dirn >= 0:
+		# Rekkevidde mot fiender på bakken (nivå 0): høyere tårn = lengre
+		var levels := int(t.height[a]) + 2
+		_overlay.draw_arc(r.get_center(), towers.range_for(levels), 0.0, TAU, 64, Color(1, 1, 1, 0.35), 2.0)
+
+
 # --- Testverktøy -------------------------------------------------------------------
 
 # Kjører simuleringen fort (uten å vente på skjermen) i et antall spillsekunder.
@@ -314,65 +471,75 @@ func _fast_forward(seconds: float) -> void:
 		_sim_step(0.05)
 
 
-# --autotest: kjør 3 minutter spilltid uten vindu og skriv ut tall. Bygger muren over rampen etter 100 s.
+# Et lite forsvar for testene: palisade med port over dalen, og en steinborg øverst på rampen
+# (mur, tårn, trapp innenfra opp på muren).
+func _build_demo_castle() -> void:
+	for y in range(30, 66):
+		var c := y * t.gw + 95
+		t.place_piece(Terrain.P_GATE if y == 47 else Terrain.P_PALISADE, c)
+	_toggle_test_wall()
+	t.place_piece(Terrain.P_TOWER, 46 * t.gw + 37)
+	t.place_piece(Terrain.P_STAIRS, 50 * t.gw + 38)
+	t.place_piece(Terrain.P_TOWER, 40 * t.gw + 37)
+
+
+# --autotest: 3 minutter spilltid uten vindu. Bygger forsvaret etter 60 s, åpner porten etter 120 s.
 func _bench_run() -> void:
 	var t0 := Time.get_ticks_msec()
 	var total := 0.0
 	var peak := 0.0
-	var peak_late := 0.0
 	var steps := 0
 	for s in 3600:
-		if s == 2000:
-			_toggle_test_wall()
+		if s == 1200:
+			_build_demo_castle()
+		if s == 2400:
+			t.toggle_gate(47 * t.gw + 95)
 		var a := Time.get_ticks_usec()
 		_sim_step(0.05)
+		_update_fields()   # som i spillet: veikart-arbeid én gang per "bilde", spredt utover
 		var ms := (Time.get_ticks_usec() - a) / 1000.0
 		if s >= 400:
 			total += ms
 			peak = maxf(peak, ms)
 			steps += 1
-		if s >= 2100:
-			peak_late = maxf(peak_late, ms)
 		if s % 400 == 399:
-			print("FIELD %3d s: %d units (%d breakers), reached keep %d, walls broken %d, crowd points %d, logic avg %.2f ms" % [
-				(s + 1) / 20, eng.count, eng.count_kind[1], eng.reached, t.walls_broken, walkers.crowd_best.size(),
-				total / maxi(steps, 1)])
-	print("FIELD DONE: logic avg %.2f ms peak %.1f ms per step (wall built at 100 s = full rebuild), peak after 105 s %.1f ms, wall-gone update max %.1f ms, full rebuild %.1f ms, real time %d ms" % [
-		total / maxi(steps, 1), peak, peak_late, update_ms_peak, rebuild_ms, Time.get_ticks_msec() - t0])
+			print("FIELD %3d s: %d units (%d breakers), killed %d, reached keep %d, walls broken %d, crowd points %d, logic avg %.2f ms" % [
+				(s + 1) / 20, eng.count, eng.count_kind[1], eng.kills, eng.reached, t.walls_broken,
+				walkers.crowd_best.size(), total / maxi(steps, 1)])
+	print("FIELD DONE: logic avg %.2f ms, peak %.1f ms in one frame (units + towers + route maps), full rebuild %.1f ms over %d frames, route work max %.1f ms in one frame, real time %d ms" % [
+		total / maxi(steps, 1), peak, rebuild_ms, rebuild_frames, field_frame_peak, Time.get_ticks_msec() - t0])
 	get_tree().quit(0)
 
 
-# --shot=<mappe>: skjermbilder av testkartet langt unna og nært, før og etter muren over rampen.
+# --shot=<mappe>: skjermbilder av testkartet med et lite forsvar, langt unna og nært.
 func _shot_run() -> void:
 	DirAccess.make_dir_recursive_absolute(Session.shot_dir)
 	for m in 5:
 		await get_tree().process_frame
+	_build_demo_castle()
+	_update_fields()
 	_fast_forward(75.0)
 	cam.fit_all()
 	await _shot("1_overview")
-	cam.look_at_point(Vector2(122.5, 47) * Terrain.TILE, 1.2)
-	await _shot("2_bridge_close")
-	cam.look_at_point(Vector2(46, 48) * Terrain.TILE, 1.5)
-	await _shot("3_ramp_close")
-	cam.look_at_point(Vector2(77, 42) * Terrain.TILE, 1.5)
-	await _shot("4_mound_ramps")
-	_toggle_test_wall()
-	_rebuild_fields()
-	_fast_forward(14.0)
+	cam.look_at_point(Vector2(95, 47) * Terrain.TILE, 1.3)
+	await _shot("2_palisade_gate")
+	cam.look_at_point(Vector2(40, 47) * Terrain.TILE, 1.6)
+	await _shot("3_castle_close")
+	t.toggle_gate(47 * t.gw + 95)
+	_fast_forward(45.0)
+	cam.look_at_point(Vector2(44, 47) * Terrain.TILE, 1.1)
+	await _shot("4_gate_open_castle")
 	show_field = 1
-	cam.look_at_point(Vector2(48, 48) * Terrain.TILE, 0.9)
-	await _shot("5_walled_walker_field")
+	cam.look_at_point(Vector2(42, 47) * Terrain.TILE, 0.9)
+	await _shot("5_walker_field")
 	show_field = 2
-	await _shot("6_walled_breaker_field")
+	await _shot("6_breaker_field")
 	show_field = 0
-	_fast_forward(35.0)
-	cam.look_at_point(Vector2(46, 48) * Terrain.TILE, 1.1)
-	await _shot("7_crowd_and_breakers")
 	_fast_forward(60.0)
-	cam.look_at_point(Vector2(40, 48) * Terrain.TILE, 0.7)
-	await _shot("8_breach")
-	print("SHOTS: units %d, walls broken %d, reached keep %d, logic avg %.2f ms, route rebuild %.1f ms" % [
-		eng.count, t.walls_broken, eng.reached, _logic_ms, rebuild_ms])
+	cam.look_at_point(Vector2(40, 47) * Terrain.TILE, 0.9)
+	await _shot("7_later")
+	print("SHOTS: units %d, killed %d, walls broken %d, reached keep %d, logic avg %.2f ms, route rebuild %.1f ms" % [
+		eng.count, eng.kills, t.walls_broken, eng.reached, _logic_ms, rebuild_ms])
 	print("SHOTS saved to " + Session.shot_dir)
 	get_tree().quit(0)
 

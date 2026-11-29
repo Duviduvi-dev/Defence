@@ -10,8 +10,6 @@ const ROCK := Color(0.25, 0.21, 0.17)   # klippevegg
 const CHASM_COL := Color(0.035, 0.035, 0.045)
 const FACE_PX := 14.0           # høyden på klippeveggen per høydenivå
 const SHADOW_PX := 10.0
-const WALL_TOP := Color(0.62, 0.60, 0.56)
-const WALL_FACE := Color(0.33, 0.31, 0.29)
 const KEEP_TOP := Color(0.55, 0.50, 0.44)
 
 var t: Terrain
@@ -172,24 +170,168 @@ func _draw_ramp(r: Rect2i, dirn: int, low: int) -> void:
 		_ground.draw_line(Vector2(rect.end.x, rect.position.y), rect.end, side, 2.0)
 
 
+# --- Byggebiter -------------------------------------------------------------------------------
+
 func _draw_walls() -> void:
 	var gw := t.gw
+	# Tegnes rad for rad ovenfra, så høye biter lenger ned dekker over de bak
 	for c in t.cells:
-		var hpv := t.wall[c]
-		if hpv <= 0.0:
+		var p := t.piece[c]
+		if p == Terrain.P_NONE:
 			continue
 		var x := c % gw
 		var y := c / gw
 		var r := Rect2(x * T, y * T, T, T)
-		var s_wall := y + 1 < t.gh and t.wall[c + gw] > 0.0
-		_walls.draw_rect(Rect2(r.position + Vector2(5, 5), r.size), Color(0, 0, 0, 0.3))
-		if not s_wall:
-			_walls.draw_rect(Rect2(r.position.x, r.end.y - 6, T, 10), WALL_FACE)
-		_walls.draw_rect(Rect2(r.position.x, r.position.y - 4, T, T - 2), WALL_TOP)
-		# Steinfuger
-		_walls.draw_line(Vector2(r.position.x, r.position.y + 7), Vector2(r.end.x, r.position.y + 7), WALL_FACE, 1.0)
-		_walls.draw_line(Vector2(r.position.x + 12, r.position.y - 4), Vector2(r.position.x + 12, r.position.y + 7), WALL_FACE, 1.0)
-		if hpv < t.wall_hp:
-			var f := hpv / t.wall_hp
-			_walls.draw_rect(Rect2(r.position.x + 2, r.position.y - 9, T - 4, 3), Color(0, 0, 0, 0.6))
-			_walls.draw_rect(Rect2(r.position.x + 2, r.position.y - 9, (T - 4) * f, 3), Color(0.9, 0.3, 0.2))
+		match p:
+			Terrain.P_PALISADE:
+				_draw_palisade(c, r)
+			Terrain.P_STONE:
+				_draw_stone(c, r)
+			Terrain.P_STAIRS:
+				_draw_stairs(c, r)
+			Terrain.P_GATE:
+				_draw_gate(c, r)
+			Terrain.P_TOWER:
+				if t.tower_at[c] == c:
+					_draw_tower(c)
+	# hp-streker til slutt, over alt
+	for c in t.cells:
+		var hpv := t.wall[c]
+		if hpv <= 0.0 or hpv >= t.wall_max[c]:
+			continue
+		if t.piece[c] == Terrain.P_TOWER and t.tower_at[c] != c:
+			continue
+		var r := Rect2((c % gw) * T, (c / gw) * T, T, T)
+		var f := hpv / t.wall_max[c]
+		_walls.draw_rect(Rect2(r.position.x + 2, r.position.y - 9, T - 4, 3), Color(0, 0, 0, 0.6))
+		_walls.draw_rect(Rect2(r.position.x + 2, r.position.y - 9, (T - 4) * f, 3), Color(0.9, 0.3, 0.2))
+
+
+func _same(c: int, k: int, kinds: Array) -> bool:
+	var x := c % t.gw + int(Terrain.DX[k])
+	var y := c / t.gw + int(Terrain.DY[k])
+	if x < 0 or y < 0 or x >= t.gw or y >= t.gh:
+		return false
+	return kinds.has(int(t.piece[y * t.gw + x]))
+
+
+const PALISADE := Color(0.45, 0.30, 0.17)
+const PALISADE_TIP := Color(0.62, 0.45, 0.27)
+const STONE_SIDE := Color(0.36, 0.34, 0.32)
+const STONE_EDGE := Color(0.50, 0.48, 0.45)
+const WALKWAY := Color(0.60, 0.57, 0.52)
+const GATE_WOOD := Color(0.40, 0.26, 0.14)
+
+# Palisade: tett rad med spisse stokker, koblet til naboer av samme slag.
+func _draw_palisade(c: int, r: Rect2) -> void:
+	var ctr := r.get_center()
+	var kinds := [Terrain.P_PALISADE, Terrain.P_GATE, Terrain.P_STONE, Terrain.P_TOWER]
+	_walls.draw_circle(ctr + Vector2(4, 5), 7.0, Color(0, 0, 0, 0.25))
+	for k in 4:
+		if _same(c, k, kinds):
+			var e := ctr + Vector2(Terrain.DX[k], Terrain.DY[k]) * (T * 0.5)
+			_walls.draw_line(ctr, e, PALISADE, 11.0)
+	# To-tre stokker per rute, spisse topper
+	_walls.draw_circle(ctr, 6.5, PALISADE)
+	_walls.draw_circle(ctr + Vector2(-1.5, -1.5), 3.5, PALISADE_TIP)
+
+
+# Steinmur: hevet ett nivå. Lys murgang på toppen, mørk vegg mot sør, brystvern langs kanter som ikke er mur.
+func _draw_stone(c: int, r: Rect2) -> void:
+	var walls := [Terrain.P_STONE, Terrain.P_TOWER, Terrain.P_GATE]
+	var face := FACE_PX
+	_walls.draw_rect(Rect2(r.position + Vector2(T, 0), Vector2(SHADOW_PX, T)), Color(0, 0, 0, 0.25))
+	if not _same(c, 1, walls):
+		_walls.draw_rect(Rect2(r.position.x, r.end.y - 4, T, face), STONE_SIDE)
+		_walls.draw_rect(Rect2(r.position.x, r.end.y - 4 + face, T, 4), Color(0, 0, 0, 0.25))
+		# Steinfuger i veggen
+		_walls.draw_line(Vector2(r.position.x + 8, r.end.y - 4), Vector2(r.position.x + 8, r.end.y - 4 + face), Color(0, 0, 0, 0.25), 1.0)
+		_walls.draw_line(Vector2(r.position.x + 18, r.end.y - 4), Vector2(r.position.x + 18, r.end.y - 4 + face), Color(0, 0, 0, 0.25), 1.0)
+	_walls.draw_rect(Rect2(r.position.x, r.position.y - 4, T, T), WALKWAY)
+	# Brystvern (små tinder) på kanter mot det fri
+	for k in 4:
+		if _same(c, k, walls):
+			continue
+		var top := Rect2(r.position.x, r.position.y - 4, T, T)
+		match k:
+			0: _merlons(Vector2(top.end.x - 4, top.position.y), Vector2(0, 1), STONE_EDGE)
+			2: _merlons(top.position, Vector2(0, 1), STONE_EDGE)
+			3: _merlons(top.position, Vector2(1, 0), STONE_EDGE)
+			1: _merlons(Vector2(top.position.x, top.end.y - 4), Vector2(1, 0), STONE_EDGE)
+
+
+func _merlons(start: Vector2, along: Vector2, col: Color) -> void:
+	for m in 3:
+		var p := start + along * (m * 8.0 + 1.0)
+		_walls.draw_rect(Rect2(p, Vector2(4, 4) if along.x > 0.0 else Vector2(4, 5)), col)
+
+
+# Trapp: trinn som blir lysere oppover mot muren.
+func _draw_stairs(c: int, r: Rect2) -> void:
+	var dirn := int(t.stair[c]) - 1
+	var lo := WALKWAY.darkened(0.35)
+	for s in 4:
+		var f := (float(s) + 0.5) / 4.0
+		var col := lo.lerp(WALKWAY, f)
+		var a := float(s) / 4.0 * T
+		var b := float(s + 1) / 4.0 * T
+		var seg: Rect2
+		match dirn:
+			0: seg = Rect2(r.position.x + a, r.position.y, b - a, T)
+			2: seg = Rect2(r.end.x - b, r.position.y, b - a, T)
+			1: seg = Rect2(r.position.x, r.position.y + a, T, b - a)
+			_: seg = Rect2(r.position.x, r.end.y - b, T, b - a)
+		_walls.draw_rect(seg, col)
+		_walls.draw_rect(seg, Color(0, 0, 0, 0.25), false, 1.0)
+
+
+# Port: kraftige tømmerdører med jernbånd mellom to stolper. Åpen = dørene slått inn til sidene, åpning i midten.
+func _draw_gate(c: int, r: Rect2) -> void:
+	var walls := [Terrain.P_PALISADE, Terrain.P_STONE, Terrain.P_GATE, Terrain.P_TOWER]
+	var horizontal := _same(c, 0, walls) or _same(c, 2, walls)
+	var post := Color(0.22, 0.15, 0.09)
+	var iron := Color(0.18, 0.18, 0.2)
+	var shut := t.gate_open[c] == 0
+	_walls.draw_rect(Rect2(r.position + Vector2(4, 4), r.size), Color(0, 0, 0, 0.3))
+	if horizontal:
+		_walls.draw_rect(Rect2(r.position.x - 2, r.position.y + 2, 6, T - 4), post)
+		_walls.draw_rect(Rect2(r.end.x - 4, r.position.y + 2, 6, T - 4), post)
+		if shut:
+			_walls.draw_rect(Rect2(r.position.x + 4, r.position.y + 5, T - 8, T - 10), GATE_WOOD)
+			_walls.draw_rect(Rect2(r.position.x + 4, r.position.y + 8, T - 8, 2), iron)
+			_walls.draw_rect(Rect2(r.position.x + 4, r.end.y - 10, T - 8, 2), iron)
+			_walls.draw_line(Vector2(r.get_center().x, r.position.y + 5), Vector2(r.get_center().x, r.end.y - 5), post, 1.5)
+		else:
+			_walls.draw_rect(Rect2(r.position.x + 4, r.position.y - 4, 4, 12), GATE_WOOD)
+			_walls.draw_rect(Rect2(r.end.x - 8, r.position.y - 4, 4, 12), GATE_WOOD)
+	else:
+		_walls.draw_rect(Rect2(r.position.x + 2, r.position.y - 2, T - 4, 6), post)
+		_walls.draw_rect(Rect2(r.position.x + 2, r.end.y - 4, T - 4, 6), post)
+		if shut:
+			_walls.draw_rect(Rect2(r.position.x + 5, r.position.y + 4, T - 10, T - 8), GATE_WOOD)
+			_walls.draw_rect(Rect2(r.position.x + 8, r.position.y + 4, 2, T - 8), iron)
+			_walls.draw_rect(Rect2(r.end.x - 10, r.position.y + 4, 2, T - 8), iron)
+			_walls.draw_line(Vector2(r.position.x + 5, r.get_center().y), Vector2(r.end.x - 5, r.get_center().y), post, 1.5)
+		else:
+			_walls.draw_rect(Rect2(r.position.x - 4, r.position.y + 4, 12, 4), GATE_WOOD)
+			_walls.draw_rect(Rect2(r.position.x - 4, r.end.y - 8, 12, 4), GATE_WOOD)
+
+# Tårn (2x2): hevet to nivåer, høy vegg mot sør, tinder rundt, en bueskytter på toppen.
+func _draw_tower(a: int) -> void:
+	var r := Rect2(Vector2(a % t.gw, a / t.gw) * T, Vector2(2 * T, 2 * T))
+	var face := FACE_PX * 2.0
+	_walls.draw_rect(Rect2(r.position + Vector2(2 * T, 4), Vector2(SHADOW_PX * 1.6, 2 * T)), Color(0, 0, 0, 0.28))
+	_walls.draw_rect(Rect2(r.position.x, r.end.y - 8, r.size.x, face), STONE_SIDE.darkened(0.1))
+	_walls.draw_rect(Rect2(r.position.x, r.end.y - 8 + face, r.size.x, 5), Color(0, 0, 0, 0.25))
+	var top := Rect2(r.position.x - 2, r.position.y - 10, r.size.x + 4, r.size.y + 2)
+	_walls.draw_rect(top, WALKWAY.lightened(0.08))
+	_walls.draw_rect(top, STONE_SIDE, false, 2.0)
+	for m in 4:
+		var off := 2.0 + m * 12.0
+		_walls.draw_rect(Rect2(top.position.x + off, top.position.y, 6, 5), STONE_EDGE)
+		_walls.draw_rect(Rect2(top.position.x + off, top.end.y - 5, 6, 5), STONE_EDGE)
+		_walls.draw_rect(Rect2(top.position.x, top.position.y + off, 5, 6), STONE_EDGE)
+		_walls.draw_rect(Rect2(top.end.x - 5, top.position.y + off, 5, 6), STONE_EDGE)
+	var ctr := top.get_center()
+	_walls.draw_circle(ctr, 5.0, Color(0.85, 0.72, 0.35))
+	_walls.draw_line(ctr + Vector2(-6, -5), ctr + Vector2(6, -5), Color(0.35, 0.22, 0.1), 2.0)

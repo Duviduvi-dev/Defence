@@ -103,29 +103,42 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - **Battlefield foundation** (branch `feature/battlefield-foundation`, milestone 1 steps 1-3; the old `battle.gd` /
   `BattleSim` still use the flat milestone-1 code until the battle is moved onto these):
   - `scripts/engine/terrain.gd` (`Terrain`): 24 px grid with `height` (0/1/2), `chasm`, `ramp` (1 + uphill dir),
-    `keep`, `spawn`, `wall` (hp). Loaded from map JSON: `size`, `base_height`, `layers` (height rects, `chasm` rects,
-    then `ramp` rects with `up` e/s/w/n; ramp height = cell beyond its top edge - 1), `keep`, `spawns`, `test_wall`,
-    `wall_hp`. `links` = 8-bit mask per cell of legal terrain steps (same height, or one level via a ramp pointing
-    that way; diagonals only on flat 2x2). `can_move(a, b)` adds walls. `set_wall`, `damage_wall` set `walls_changed`.
-  - `scripts/engine/flow_field.gd` (`FlowField`): Dial bucket-queue Dijkstra from the keep, 10/14 step cost. Modes
-    WALKER (walls solid; enclosed regions lead to the wall cells nearest the keep by NO_WALL distance, spread up to
-    10 cells with a small extra cost: `crowd_cells/crowd_walls/crowd_best`), BREAKER (walls cost 1 + hp/20),
-    NO_WALL (built once). Outputs `dist`, smooth `dir`, `next`. Full rebuild of both ~80-130 ms on the 240x100 test
-    map, only when a wall is **built** (while dragging it waits for mouse release). A wall that **disappears**
-    (broken or removed, `Terrain.opened`) only lowers distances: `wall_removed(c)` + `update_step(budget)` spread it
-    with a min-heap, `FIELD_BUDGET` 600 cells per frame per field, directions recomputed only around changed cells,
-    `_finish_crowd` drops crowd points that now reach the keep (`needs_full` if a crowd wall vanished but the region
-    is still closed). Max ~8-10 ms in one frame instead of a ~110 ms stutter.
+    `keep`, `spawn`. Loaded from map JSON: `size`, `base_height`, `layers` (height rects, `chasm` rects, then `ramp`
+    rects with `up` e/s/w/n; ramp height = cell beyond its top edge - 1), `keep`, `spawns`, `test_wall`.
+    `links` = terrain-only 8-bit step mask (same height, or one level via a ramp pointing that way; diagonals only on
+    flat 2x2). **Building pieces** (`data/pieces.json`: hp, lift, size, cost, tower range/cooldown/damage,
+    `height_bonus`): `piece` (P_PALISADE/P_STONE/P_STAIRS/P_GATE/P_TOWER), `wall` = hp of breakable pieces,
+    `stair` dir, `gate_open`, `tower_at` + `towers` (2x2, anchor = top-left). Effective height `eh` = height + lift
+    (stone wall 1 = wall walk, tower 2). `plinks` = legal steps with pieces (palisade/closed gate block; stairs work
+    like ramps toward a neighbour one level up; tower<->stone wall connect), used by walkers and `can_move`.
+    `blinks` = breaker steps (into/out of breakable pieces by terrain links). `can_place` / `place_piece` (sets
+    `walls_changed`, `placed`) / `remove_piece` (adds to `opened`; stairs -> `walls_changed`) / `toggle_gate` /
+    `damage_wall` (0 hp -> remove). Gates can replace a wall/palisade cell. Links refreshed locally (`_refresh_area`).
+  - `scripts/engine/flow_field.gd` (`FlowField`): Dial bucket-queue Dijkstra from the keep, 10/14 step cost, over
+    `plinks` (WALKER), `blinks` (BREAKER, entering a breakable piece costs 1 + hp/20) or `links` (NO_WALL, built once).
+    Front arrays (`dist`, smooth `dir`, `next`, `crowd_*`) are what units read; a **full rebuild** (piece built) runs
+    in back arrays `_b*` as a resumable state machine (`request_build` + `step_build(ms)`: keep run, crowd flood,
+    crowd run, dirs, swap), so building never stutters (~90 ms total spread over ~17 frames at 3 ms per field).
+    Arrays must be members written directly (a packed array inside another object is copied on every write).
+    Enclosed walker regions lead to the wall cells nearest the keep by NO_WALL distance (spread up to 10 cells).
+    A **piece that disappears** only lowers distances in front: `wall_removed(c)` + `update_step(budget)` (min-heap,
+    600 cells per frame), `_finish_crowd`, `needs_full`. A removal during a running rebuild restarts it.
+  - `scripts/engine/towers.gd` (`Towers`): archer towers shoot the nearest horde unit via `find_nearest`, with height
+    bonus (levels = tower `eh` - target `eh`: range +15 %/level, damage +10 %/level down, -10 %/level up); arrows in
+    packed arrays + `pbuf` for one MultiMesh.
   - `scripts/engine/unit_engine.gd` (`UnitEngine`): packed arrays, free list, `ubuf` for one MultiMesh, counting-sort
     hash per team (`HASH_CELL` 40), TICK_GROUPS 2, separation, density slowdown (`CROWD_CAP`: walkers slow when the
     hash cell ahead is full, so crowds queue backwards), breakers hit the wall in `next`, `find_nearest` for later
-    combat, `evict_from_walls`. Kinds: walker, breaker (consts at the top).
+    combat, `damage`/`kills`, `evict_from(placed cells)` (units on wall walks stay). Kinds: walker, breaker (consts at the top).
   - `scripts/engine/battle_camera.gd` (`BattleCamera`): WASD/arrows/edge/middle drag, wheel zoom to cursor,
     clamped to the map, works while paused. `scripts/engine/terrain_view.gd` (`TerrainView`): ground drawn once
     (lighter tops per height, rock faces on south edges, east shadows, rim lights, ramp steps, ravines), walls on change.
   - `field_test.tscn` + `scripts/field_test.gd`: test scene on `data/maps/valley_test.json` (menu: "Field test (dev)").
-    3000 horde (4 % breakers) stream from the east spawn, reaching the keep respawns them. Wall paint/remove, G = wall
-    across the ramp, F = field overlay, PgUp/PgDn units, fps/logic HUD, `--autotest` bench and `--shot` screenshots.
+    3000 horde (4 % breakers) stream from the east spawn, reaching the keep respawns them. Build tools Z/X/C/V/B +
+    buttons (palisade, stone wall, stairs, gate, archer tower), straight-line drag for walls, click a gate to toggle,
+    right drag removes, G = stone wall across the ramp, R = remove all, F = field overlay, PgUp/PgDn units, HUD.
+    `--autotest`: 3 min, builds a demo castle at 60 s (palisade line with gate over the valley + stone wall, 2 towers,
+    stairs at the ramp top), opens the gate at 120 s, route work spread per frame like the game. `--shot`: same castle.
 - `tools/run.ps1`: runs a scene in the background (off-screen window or `-Headless`, log printed, timeout).
 - `LES-MEG.md`: the owner's readme in Norwegian (keep it updated when features change).
 
@@ -157,4 +170,8 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - 2026-11-29: owner reported no units visible: MultiMesh culling (fixed with `custom_aabb`). Design changed to elevation,
   redirecting walls and two flow fields. Battlefield foundation built on `feature/battlefield-foundation`: 3000 horde
   units ~3.5-4 ms logic (debug, headless), walkers crowd along a closed wall and queue down the ramp, breakers break
-  the wall at the cheapest point, then the horde pours through. Not checked by the owner yet.
+  the wall at the cheapest point, then the horde pours through. Checked by the owner: works; wall-break stutter fixed
+  (local update). Merged to main.
+- 2026-11-29: milestone 1 step 2 (castle pieces) on `feature/castle-pieces`: palisade, stone wall with wall walk,
+  stairs, gate, 2x2 archer tower with height bonus, build tools in the field test, full route rebuild spread over
+  frames (peak frame 12.6 ms with 3000 units, was ~94 ms). Not checked by the owner yet.
