@@ -1,0 +1,17 @@
+{
+	"id": "snare_net",
+	"label": "Snare Net",
+	"order": 6,
+	"placement": "floor",
+	"size": 2,
+	"branches": ["Weighted Net: can hold heavy", "Wide Net: bigger area"],
+	"desc": "Throws a net over an area: Held. Strong vs runners and medium enemies. (Not in the game yet.)",
+	"values": {
+		"cost_timber": {"value": 12, "min": 0, "max": 500, "step": 1, "label": "Cost: timber", "desc": "Timber to build."},
+		"cost_stone": {"value": 0, "min": 0, "max": 500, "step": 1, "label": "Cost: stone", "desc": "Stone to build."},
+		"held_time": {"value": 3, "min": 0, "max": 15, "step": 0.1, "label": "Held time", "unit": "s", "desc": "How long enemies under the net cannot move."},
+		"radius": {"value": 1.5, "min": 0.5, "max": 6, "step": 0.5, "label": "Net radius", "unit": "cells", "desc": "Size of the net."},
+		"cooldown": {"value": 10, "min": 0.5, "max": 60, "step": 0.5, "label": "Cooldown", "unit": "s", "desc": "Seconds before the net is ready again."},
+		"wear": {"value": 8, "min": 1, "max": 100, "step": 1, "label": "Wear (throws)", "desc": "Throws before it is worn out."}
+	}
+}

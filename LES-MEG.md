@@ -69,6 +69,30 @@ med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000
 - Bygg en liten borg øverst på rampen: mur, tårn inntil muren, trapp innenfra. Tårnene skyter når horden kommer nær.
 - Legg en trapp på **utsiden** av en mur: vandrerne går opp trappa, bortover murgangen og inn. Det er meningen.
 - Det skal ikke hakke når du bygger eller når noe knuses (veikartene regnes ut litt per bilde i bakgrunnen).
+
+## Laben (Lab) – juster alle spillverdier mens det går
+Start: F5 → **Lab (dev)** (knappen finnes bare når du kjører fra Godot, ikke i et ferdig spill).
+
+**Til venstre (sandkassen):**
+- **MAP**: velg kart. **Pause** (Space), **Step** (punktum = ett steg), **Speed** 0.25x–4x.
+- **Spawn [Q]**: velg type (fiende eller soldat) og antall, klikk eller dra på kartet. Soldater kan stå på
+  murganger og tårn. De står i ro og slåss med fiender som kommer nær (bueskyttere skyter, med høydebonus).
+- **Spawn wave**: bølge nummer N fra kartets bølgedata. **Clear enemies / soldiers / stats**, **Remove pieces**.
+- Bygg fritt: Z palisade, X steinmur, C trapp, V port, B tårn. Høyre dra = riv, klikk på port = åpne/lukk.
+- Nederst: tall per type (i live, drept, snittid før de dør), skade per kilde (tårn, soldater, feller, fiender),
+  borgens hp, fps og logikk-tid.
+
+**Til høyre (alle verdiene):**
+- Fanene: Enemies, Soldiers, Towers, Walls & Pieces, Height, Traps, Waves. Dra glidebryteren eller skriv et tall.
+  Endringen virker med en gang i slaget som går. Hold musa over et navn for forklaring og standardverdi.
+- **Søk** finner en verdi etter navn (f.eks. "hp"). **Changed only** viser bare det du har endret (oransje).
+  **R** bak en verdi = tilbake til standard.
+- **Save preset / Load / Delete**: lagre og hente oppsett med navn. **Reset to defaults**: alt tilbake.
+- **Store as A**, endre ting, trykk så **Showing B / Showing A** for å bytte mellom de to og sammenligne.
+- **Write to game data**: lagrer verdiene i spillets datafiler (du får spørsmål først). Da blir de nye standarder.
+- Fellene (Traps) har verdier allerede, men er ikke bygget inn i spillet ennå.
+- Det gamle slaget (Start battle, Thornwick) bruker fortsatt sine egne tall til det flyttes over på den nye motoren.
+
 ## Det jeg vil vite fra deg
 - Føles det riktig å bygge og flytte regimenter? Noe som er tungvint?
 - Er nettene for lange, for lette eller for vanskelige? (Min automatiske test med et enkelt forsvar klarer 8 av 10.)
@@ -80,3 +104,5 @@ med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000
 - Skjermbilder (vinduet utenfor skjermen): `powershell -File tools\run.ps1 battle --autotest --shot=<mappe>`
 - Feltest uten vindu: `powershell -File tools\run.ps1 field_test -Headless --autotest`
 - Skjermbilder av testkartet (langt unna og nært): `powershell -File tools\run.ps1 field_test --shot=<mappe>`
+- Laben, skjermbilde av hver fane + sjekk av verdisystemet (lagrer aldri noe):
+  `powershell -File tools\run.ps1 lab --shot=<mappe> --size=1920x1080` (og `--size=3840x2160`)

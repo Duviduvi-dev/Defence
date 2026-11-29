@@ -23,8 +23,9 @@ const CROWD_SPREAD := 100            # murbiter inntil 10 ruter dårligere enn d
 const CROWD_SPREAD_COST := 2         # ... men koster litt mer, så de nærmest borgen fylles først
 const STEP := 10                     # rett steg
 const STEP_DIAG := 14                # skrått steg
-const WALL_COST_DIV := 20.0          # murbryter: en bit med 300 hp koster 1 + 300/20 = 16 vanlige steg
+# Murbryter: en bit koster 1 + hp / _wall_div vanlige steg (data/pieces/_rules.json, "breaker_hp_per_step")
 const WALL_COST_MAX := 100
+var _wall_div := 20.0
 const BUCKETS := 2048                # må være større enn det dyreste enkeltsteget (14 * (1 + 100))
 const UNIT_DIRS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1),
 	Vector2(0.7071068, 0.7071068), Vector2(-0.7071068, 0.7071068), Vector2(-0.7071068, -0.7071068), Vector2(0.7071068, -0.7071068)]
@@ -123,7 +124,7 @@ func _links() -> PackedByteArray:
 # Hva det koster å gå inn i ruten c (murbrytere betaler for biter de må knuse).
 func _mult(c: int) -> int:
 	if mode == Mode.BREAKER and t.breakable(c):
-		return 1 + mini(int(t.wall[c] / WALL_COST_DIV), WALL_COST_MAX)
+		return 1 + mini(int(t.wall[c] / _wall_div), WALL_COST_MAX)
 	return 1
 
 
@@ -131,12 +132,14 @@ func _mult(c: int) -> int:
 
 ## Bygg alt nå (ved start og i tester).
 func build() -> void:
+	_wall_div = maxf(GameData.num("pieces", "_rules", "breaker_hp_per_step", 20.0), 1.0)
 	request_build()
 	step_build(1.0e9)
 
 
 ## Start en ny full ombygging i back. Startes den mens en annen pågår, begynner den på nytt.
 func request_build() -> void:
+	_wall_div = maxf(GameData.num("pieces", "_rules", "breaker_hp_per_step", 20.0), 1.0)
 	building = true
 	build_ms = 0.0
 	build_frames = 0

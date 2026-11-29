@@ -101,6 +101,8 @@ names and look, nothing copied.
 
 **Idea:** walls steer the horde, traps punish the route. The best defences combine walls, traps, height and soldiers.
 
+**Full catalogue, statuses and first batch: `docs/traps.md`** (supersedes the short list below).
+
 **Trap types** (first list, working names):
 - **Floor traps** (placed on route cells): spike field (damage), caltrops (slow, light damage), pitfall (small
   enemies fall in and die, big ones are slowed), tar pool (slows, burns if lit), snare nets (hold enemies in place).

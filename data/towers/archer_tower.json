@@ -1,0 +1,13 @@
+{
+	"id": "archer_tower",
+	"label": "Archer tower",
+	"order": 1,
+	"piece": "tower",
+	"desc": "Shoots the nearest enemy by itself. The height of tower and target changes range and damage.",
+	"values": {
+		"range": {"value": 190, "min": 20, "max": 600, "step": 5, "label": "Range", "unit": "px", "desc": "Range against a target at the same height (height bonus comes on top)."},
+		"cooldown": {"value": 0.45, "min": 0.05, "max": 5, "step": 0.05, "label": "Time between shots", "unit": "s", "desc": "Seconds between arrows."},
+		"damage": {"value": 6, "min": 0, "max": 200, "step": 0.5, "label": "Damage", "desc": "Damage per arrow (before height bonus)."},
+		"arrow_speed": {"value": 460, "min": 50, "max": 2000, "step": 10, "label": "Arrow speed", "unit": "px/s", "desc": "How fast arrows fly (soldiers' arrows too)."}
+	}
+}

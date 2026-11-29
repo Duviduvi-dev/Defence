@@ -16,6 +16,7 @@ config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [autoload]
 
+GameData="*res://scripts/data/game_data.gd"
 Session="*res://scripts/session.gd"
 
 [display]

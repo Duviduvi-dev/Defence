@@ -49,6 +49,8 @@ func _ready() -> void:
 
 	v.add_child(_button("Start battle", func() -> void: get_tree().change_scene_to_file("res://battle.tscn")))
 	v.add_child(_button("Field test (dev)", func() -> void: get_tree().change_scene_to_file("res://field_test.tscn")))
+	if OS.is_debug_build():
+		v.add_child(_button("Lab (dev)", func() -> void: get_tree().change_scene_to_file("res://lab.tscn")))
 	v.add_child(_button("Stress test", func() -> void: get_tree().change_scene_to_file("res://stress_test.tscn")))
 	v.add_child(_button("Credits", func() -> void: _credits.visible = true))
 	v.add_child(_button("Quit", func() -> void: get_tree().quit()))

@@ -1,0 +1,14 @@
+{
+	"id": "height",
+	"label": "Height bonuses",
+	"order": 1,
+	"rules": true,
+	"desc": "What standing higher than the target gives. Levels: ground, raised ground / wall walk, tower top.",
+	"values": {
+		"range_per_level": {"value": 0.15, "min": 0, "max": 1, "step": 0.01, "label": "Range per level down", "desc": "Extra range per level above the target (0.15 = +15 %)."},
+		"damage_per_level": {"value": 0.1, "min": 0, "max": 1, "step": 0.01, "label": "Damage per level down", "desc": "Extra damage per level above the target."},
+		"damage_up_per_level": {"value": -0.1, "min": -1, "max": 0, "step": 0.01, "label": "Damage per level up", "desc": "Damage change per level below the target (shooting up)."},
+		"min_damage": {"value": 0.25, "min": 0, "max": 1, "step": 0.05, "label": "Lowest damage factor", "desc": "Shooting up never does less than this share of the damage."},
+		"wall_walk_cover": {"value": 0.25, "min": 0, "max": 1, "step": 0.05, "label": "Wall walk cover", "desc": "Less damage from ranged attacks from below, for soldiers on wall walks and towers."}
+	}
+}

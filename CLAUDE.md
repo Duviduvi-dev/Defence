@@ -42,6 +42,11 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
   (overview, bridge, ramp, mound, walled walker/breaker field, crowd, breach).
 - Every MultiMesh that draws units needs `custom_aabb` covering the whole map, or Godot hides all units when their
   first position is off-screen (bug found 2026-11-29).
+- Lab: `tools\run.ps1 lab --shot=<folder> [--size=1920x1080|3840x2160] [--labmap=res://data/maps/<map>.json]`
+  screenshots every Lab tab + a search, after a 130 s demo fight; prints `LAB SHOTS` (kills, damage per source) and
+  `LAB CHECK` (live change, reset, snapshot/A-B, write format round trip: expect all true and N/N). Never saves.
+- `--check-only --script` cannot see autoloads (GameData, Session): it reports false errors. Use the editor check
+  plus a real run. The editor check also misses some errors (e.g. a method named `_set`): always run the scene.
 
 ## Decisions so far
 - Own world, **not** part of The Hunter's Road universe (ironwood-siege). Do not reuse its names or lore.
@@ -53,7 +58,7 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
 - Walls **redirect** common enemies (they never damage walls; if fully enclosed they crowd at the wall point nearest
   the keep). Only breakers (brutes, rams/siege beasts, sappers) attack walls, at the cheapest point. Two flow fields.
 - **Traps** (Orcs Must Die feel, nothing copied): floor, wall, gatehouse and height traps, combos (tar + fire, slow +
-  spikes, knockback into ravines), cooldown + wear, upgrade branches. Details in `docs/design.md`.
+  spikes, knockback into ravines), cooldown + wear, upgrade branches. Traps are the most important defence system. Catalogue: `docs/traps.md`.
 - Large maps with camera pan/zoom + minimap. Pause any time (orders while paused), speed 1x/2x/3x.
 - Nights per map live in map data (default 10, varies per map) + a campaign length option. Never hard-code it.
 - Setting: **dark fantasy kingdom** (simple shapes read as soldiers, walls, siege beasts). Design: `docs/design.md`.
@@ -72,6 +77,36 @@ The game lives or dies on unit count (target: several thousand units fighting at
   on group 0 frames). Towers and projectiles still run every frame. Decided by the owner 2026-11-29.
 - If GDScript becomes the bottleneck, move only the battle loop to C# or a GDExtension; keep the rest in GDScript.
 - Graphics options never touch gameplay (same rule as ironwood-siege).
+
+## Game data and the Lab (no hard-coded gameplay values)
+- Every gameplay value for the new engine lives in `data/<category>/*.json`, one file per group, loaded at start by
+  the autoload `GameData` (`scripts/data/game_data.gd`). Categories = Lab tabs: `enemies`, `soldiers`, `towers`,
+  `pieces`, `height`, `traps`, `waves` (one file per map, field `"map"`).
+- File shape: plain fields (`id`, `label`, `order`, `desc`, `size`, `rules`, ...) + `"values": {key: {"value", "min",
+  "max", "step", "label", "desc", optional "unit", "type": "color" (value "#rrggbb"), "options": [...]}}`.
+  `"rules": true` = settings file, not a unit type (e.g. `enemies/_crowd.json`, `pieces/_rules.json`).
+- **To add a value:** add a line under `"values"` with the metadata, then read it in code with
+  `GameData.num(cat, id, key)` / `GameData.flat(cat, id)`. It shows in the Lab by itself. **New enemy/soldier type:**
+  add a file to `data/enemies/` or `data/soldiers/` (same keys as walker/archer); `UnitEngine` builds its kind table
+  from `GameData.unit_groups()` (enemies first, by `order`; walker must stay order 1, breaker 2 for `K_WALKER/K_BREAKER`).
+  New trap: a file in `data/traps/` (read through `TrapDef`; traps are not in the game yet). New Lab tab = new
+  category in `GameData.CATEGORIES` + `TAB_LABELS`.
+- Live changes: `GameData.version` goes up on every change; `UnitEngine.sync_data()`, `Towers._sync()`,
+  `Terrain.sync_data()` (piece height) and `FlowField` (breaker wall cost at each rebuild) re-read when it moves.
+  Height bonus formula: `HeightRules`. Waves: `WavePlan.plan(eng, wave_id, n)` (size = base x growth^(n-1), mix from
+  each enemy's `wave_share` / `from_night`).
+- Presets: `user://lab_presets/<name>.json` (only values changed from the defaults). "Write to game data" rewrites the
+  data files in the same one-line-per-value format (debug builds only, after a confirm dialog).
+- Still hard-coded (legacy): the old milestone-1 battle (`battle.gd` / `BattleSim`, Thornwick) keeps its own constants
+  until it is moved onto the new engine. JSON files must be added to export filters when exporting.
+- Lab scene: `lab.tscn` + `scripts/lab/lab.gd` (sandbox on `Session.lab_map`, map dropdown reloads the scene, pause,
+  Step = one full 30 Hz tick, speed 0.25x-4x, spawn tool Q with type + count (click/drag), wave N, clear, build Z-B,
+  stats) and `scripts/lab/lab_panel.gd` (`LabPanel`: generated tabs, search, changed only, R per value, presets,
+  reset, write, A/B). Main menu button "Lab (dev)" only in debug builds.
+- Combat in `UnitEngine` (new): soldiers (team 0) hold position and hit/shoot the nearest enemy (reach > 40 px =
+  arrows via `Towers.shoot` with height bonus); enemies with a soldier in reach stop and hit (melee only at the same
+  `eh`, ranged from below gets wall-walk cover). Stats: `dmg_src` per source (`SRC_*`), `kills_kind`, `ttk_sum`,
+  `keep_damage`.
 
 ## Project layout
 - `main.tscn` + `scripts/main_menu.gd`: main menu (campaign length Short/Normal/Long, Start battle, Stress test,
@@ -106,8 +141,9 @@ The game lives or dies on unit count (target: several thousand units fighting at
     `keep`, `spawn`. Loaded from map JSON: `size`, `base_height`, `layers` (height rects, `chasm` rects, then `ramp`
     rects with `up` e/s/w/n; ramp height = cell beyond its top edge - 1), `keep`, `spawns`, `test_wall`.
     `links` = terrain-only 8-bit step mask (same height, or one level via a ramp pointing that way; diagonals only on
-    flat 2x2). **Building pieces** (`data/pieces.json`: hp, lift, size, cost, tower range/cooldown/damage,
-    `height_bonus`): `piece` (P_PALISADE/P_STONE/P_STAIRS/P_GATE/P_TOWER), `wall` = hp of breakable pieces,
+    flat 2x2). Also reads old maps: `rocks` = height-2 blocks, spawns as `{"at": [x, y]}`. **Building pieces**
+    (`data/pieces/*.json` via `GameData`: hp, height = lift, size, cost; lifts re-read live by `sync_data()`;
+    tower shooting in `data/towers/`, height bonus in `data/height/`): `piece` (P_PALISADE/P_STONE/P_STAIRS/P_GATE/P_TOWER), `wall` = hp of breakable pieces,
     `stair` dir, `gate_open`, `tower_at` + `towers` (2x2, anchor = top-left). Effective height `eh` = height + lift
     (stone wall 1 = wall walk, tower 2). `plinks` = legal steps with pieces (palisade/closed gate block; stairs work
     like ramps toward a neighbour one level up; tower<->stone wall connect), used by walkers and `can_move`.
@@ -175,3 +211,11 @@ The game lives or dies on unit count (target: several thousand units fighting at
 - 2026-11-29: milestone 1 step 2 (castle pieces) on `feature/castle-pieces`: palisade, stone wall with wall walk,
   stairs, gate, 2x2 archer tower with height bonus, build tools in the field test, full route rebuild spread over
   frames (peak frame 12.6 ms with 3000 units, was ~94 ms). Not checked by the owner yet.
+- 2026-11-29: castle pieces merged to main (owner chose: Lab in 2D on main). **Lab** on `feature/lab`: all new-engine
+  values in `data/` with metadata (138 values, 23 files incl. 8 trap defs from `docs/traps.md`), `GameData` autoload,
+  Lab scene with generated panel, spawner, waves, live stats, presets, A/B, write to data. Simple soldier combat added
+  to `UnitEngine`. Field test unchanged in behaviour (logic ~3.2 ms, 3000 units). Not checked by the owner yet.
+
+## To-do list
+The later list lives in `docs/todo.md` (ideas and tasks not yet decided). Add to it when the owner asks; move items to
+`docs/design.md` when decided.

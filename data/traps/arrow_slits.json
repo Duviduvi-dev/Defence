@@ -1,0 +1,18 @@
+{
+	"id": "arrow_slits",
+	"label": "Arrow Slits",
+	"order": 7,
+	"placement": "wall",
+	"size": 1,
+	"branches": ["Fire Bolts: Burning", "Piercing Bolts: hit several in a line"],
+	"desc": "Fires bolts along a line from a stone wall. Strong in long straight corridors. (Not in the game yet.)",
+	"values": {
+		"cost_timber": {"value": 8, "min": 0, "max": 500, "step": 1, "label": "Cost: timber", "desc": "Timber to build."},
+		"cost_stone": {"value": 10, "min": 0, "max": 500, "step": 1, "label": "Cost: stone", "desc": "Stone to build."},
+		"damage": {"value": 5, "min": 0, "max": 500, "step": 0.5, "label": "Damage per bolt", "desc": "Damage per bolt."},
+		"cooldown": {"value": 0.8, "min": 0.05, "max": 10, "step": 0.05, "label": "Time between bolts", "unit": "s", "desc": "Seconds between bolts."},
+		"range": {"value": 8, "min": 1, "max": 30, "step": 1, "label": "Range", "unit": "cells", "desc": "Length of the line it covers."},
+		"pierce": {"value": 1, "min": 1, "max": 10, "step": 1, "label": "Enemies per bolt", "desc": "Piercing branch: enemies one bolt can hit."},
+		"wear": {"value": 120, "min": 1, "max": 1000, "step": 1, "label": "Wear (bolts)", "desc": "Bolts before it is worn out."}
+	}
+}

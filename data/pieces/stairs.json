@@ -1,0 +1,11 @@
+{
+	"id": "stairs",
+	"label": "Stairs",
+	"order": 3,
+	"size": 1,
+	"desc": "Ramp up to a wall, tower or cliff one level up. Everyone can use it, the horde too.",
+	"values": {
+		"cost_timber": {"value": 0, "min": 0, "max": 500, "step": 1, "label": "Cost: timber", "desc": "Timber per cell."},
+		"cost_stone": {"value": 4, "min": 0, "max": 500, "step": 1, "label": "Cost: stone", "desc": "Stone per cell."}
+	}
+}
