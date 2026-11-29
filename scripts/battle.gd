@@ -88,6 +88,10 @@ func _ready() -> void:
 	_unit_mm.mesh = quad
 	_unit_mm.instance_count = BattleSim.MAX_UNITS
 	_unit_mm.buffer = sim.ubuf
+	# Godot regner ut "hvor er enhetene" bare én gang og skjuler alt når det stedet er utenfor bildet.
+	# Vi sier at de kan være hvor som helst på kartet, så de alltid tegnes.
+	var world_box := AABB(Vector3(-200.0, -200.0, -1.0), Vector3(sim.world_size.x + 400.0, sim.world_size.y + 400.0, 2.0))
+	_unit_mm.custom_aabb = world_box
 	var un := MultiMeshInstance2D.new()
 	un.multimesh = _unit_mm
 	add_child(un)
@@ -96,6 +100,7 @@ func _ready() -> void:
 	_proj_mm.mesh = quad
 	_proj_mm.instance_count = BattleSim.PR_MAX
 	_proj_mm.buffer = sim.pbuf
+	_proj_mm.custom_aabb = world_box
 	_proj_mm.visible_instance_count = 0
 	var pn := MultiMeshInstance2D.new()
 	pn.multimesh = _proj_mm
@@ -803,6 +808,10 @@ func _shot_run() -> void:
 	_cam.position = sim.keep_center + Vector2(260, 0)
 	_cam.zoom = Vector2(1.1, 1.1)
 	await _shot("2_night_close")
+	# Langt øst, borgen utenfor bildet: fanger opp om enhetene blir skjult (culling) når borgen ikke vises
+	_cam.position = sim.keep_center + Vector2(1500, 0)
+	_cam.zoom = Vector2(0.9, 0.9)
+	await _shot("2b_night_east")
 	_cam.position = sim.world_size * 0.5
 	_cam.zoom = Vector2(0.34, 0.34)
 	await _shot("3_night_far")
