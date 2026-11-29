@@ -1,0 +1,7 @@
+# Godot lager denne mappen selv. Den skal ikke i Git.
+.godot/
+# Sikkerhetskopier (ikke i Git)
+backups/
+
+# Eksporterte spillfiler
+build/
