@@ -19,6 +19,13 @@ var _dmg := 6.0
 var _speed := 460.0
 var _data_version := -1
 var _cool := {}                       # tårn (øvre venstre rute) -> nedtelling
+# Borgen skyter også (bare når keep_shoots er på: i slaget, ikke i testene). Verdier i data/towers/keep.json.
+var keep_shoots := false
+var _keep_range := 0.0
+var _keep_cool_time := 0.35
+var _keep_dmg := 7.0
+var _keep_roof := 2
+var _keep_cool := 0.0
 
 var pr_count := 0
 var pbuf := PackedFloat32Array()
@@ -55,6 +62,31 @@ func _sync() -> void:
 	_cool_time = GameData.num("towers", TOWER_ID, "cooldown", 0.45)
 	_dmg = GameData.num("towers", TOWER_ID, "damage", 6.0)
 	_speed = maxf(GameData.num("towers", TOWER_ID, "arrow_speed", 460.0), 1.0)
+	_keep_range = GameData.num("towers", "keep", "range", 0.0)
+	_keep_cool_time = maxf(GameData.num("towers", "keep", "cooldown", 0.35), 0.05)
+	_keep_dmg = GameData.num("towers", "keep", "damage", 7.0)
+	_keep_roof = int(GameData.num("towers", "keep", "roof", 2.0))
+
+
+# Borgen skyter fra midten av taket mot nærmeste fiende (høydebonus fra taket).
+func _keep_step(dt: float) -> void:
+	_keep_cool -= dt
+	if _keep_cool > 0.0 or _keep_range <= 0.0:
+		return
+	var p := t.keep_center
+	var top := int(t.height[t.cell_at(p)]) + _keep_roof
+	var max_r := HeightRules.range_for(_keep_range, top)
+	var tg := eng.find_nearest(p, 1, int(ceil(max_r / UnitEngine.HASH_CELL)), max_r * max_r)
+	if tg < 0:
+		_keep_cool = 0.1
+		return
+	var levels := top - int(t.eh[t.cell_at(eng.pos[tg])])
+	var r := HeightRules.range_for(_keep_range, levels)
+	if p.distance_squared_to(eng.pos[tg]) > r * r:
+		_keep_cool = 0.1
+		return
+	_keep_cool = _keep_cool_time
+	shoot(p, tg, HeightRules.damage_for(_keep_dmg, levels), UnitEngine.SRC_TOWER)
 
 
 static func center_of(terrain: Terrain, anchor: int) -> Vector2:
@@ -91,6 +123,8 @@ func step(dt: float) -> void:
 			continue
 		_cool[a] = _cool_time
 		shoot(p, tg, damage_for(levels), UnitEngine.SRC_TOWER)
+	if keep_shoots:
+		_keep_step(dt)
 	_move_arrows(dt)
 
 
@@ -114,7 +148,7 @@ func _move_arrows(dt: float) -> void:
 	var i := 0
 	while i < pr_count:
 		var tg := _pr_tgt[i]
-		var alive := eng.alive[tg] == 1
+		var alive := eng.alive[tg] == 1 and eng.team[tg] == 1   # pilene skytes bare mot horden (plassen kan være gjenbrukt)
 		if alive:
 			_pr_to[i] = eng.pos[tg]
 		var tt := _pr_t[i] + dt

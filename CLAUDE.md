@@ -32,14 +32,20 @@ If the session cannot run Godot or Git on his PC (cloud session), say so plainly
 - Godot path: `C:\Users\andre\Desktop\Godot_v4.7.2-stable_win64.exe` (moved from Downloads; no console exe any more,
   so output only comes through `--log-file <file>`; `tools/run.ps1` does this for you).
 - `<godot.exe> --headless --path . --editor --quit --log-file <log>` and read the log for `SCRIPT ERROR` / `Parse Error`.
-- Real test (10 nights, no window): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\run.ps1 battle -Headless --autotest --nights=10`.
-  Prints one `NIGHT` line per night (horde size, kills, losses, keep hp, logic ms avg/peak) and `AUTOTEST END/DONE`.
+- Real test (10 nights, no window): `powershell -NoProfile -ExecutionPolicy Bypass -File tools\run.ps1 battle -Headless -TimeoutSec 900 --autotest --nights=10`
+  (add `--length=short|long` for the campaign length). Plays a simple defence (stone wall + stairs + 2 towers over
+  the east ramp, palisades over the north/south ramps upgraded to stone when stone allows, fixed traps, archers man
+  the walls, spears inside; recruits up to 18 regiments). Prints one `NIGHT` line per night (horde mix, peak, slain,
+  fled, damage share towers/soldiers/traps, trap kills, soldiers lost, regiments, keep hp + how many reached it,
+  walls broken, seconds, logic avg/peak) + a resources line, then `AUTOTEST END/DONE`.
 - Screenshots (window off-screen, never covers his screen): `tools\run.ps1 battle --autotest --shot=<folder>`
-  (prepare, night close, night east of the keep, night far, dawn) and `tools\run.ps1 main --shot=<folder>` (menu).
+  (prepare, wall close-up, night close, night east, night far, dawn, night 5 far + north ramp) and
+  `tools\run.ps1 main --shot=<folder>` (menu).
   Look at them after UI changes.
 - Field test (battlefield foundation): `tools\run.ps1 field_test -Headless --autotest` (3 min game time, wall over the
   ramp at 100 s; prints `FIELD` lines + `FIELD DONE` with logic ms) and `tools\run.ps1 field_test --shot=<folder>`
   (overview, bridge, ramp, mound, walled walker/breaker field, crowd, breach).
+- A packed array put in a list (`for arr in [a, b]`) or cast with `as` is a copy: resize/write members one by one.
 - Every MultiMesh that draws units needs `custom_aabb` covering the whole map, or Godot hides all units when their
   first position is off-screen (bug found 2026-11-29).
 - Lab: `tools\run.ps1 lab --shot=<folder> [--size=1920x1080|3840x2160] [--labmap=res://data/maps/<map>.json]`
@@ -104,16 +110,24 @@ The game lives or dies on unit count (target: several thousand units fighting at
   each enemy's `wave_share` / `from_night`).
 - Presets: `user://lab_presets/<name>.json` (only values changed from the defaults). "Write to game data" rewrites the
   data files in the same one-line-per-value format (debug builds only, after a confirm dialog).
-- Still hard-coded (legacy): the old milestone-1 battle (`battle.gd` / `BattleSim`, Thornwick) keeps its own constants
-  until it is moved onto the new engine. JSON files must be added to export filters when exporting.
+- Regiment values live in the soldier files (`regiment` label, `regiment_size`, `cost_silver`, `chase`) +
+  `soldiers/_regiments.json` (spacing, widest front, rows on a wall walk, arrived share). Enemies have `aggro`
+  (walk to a soldier this close, same height, no wall between) and `silver` per kill. The keep shoots
+  (`towers/keep.json`, only when `Towers.keep_shoots` is on = the battle). Refund for older pieces/traps:
+  `pieces/_rules.json` `refund_late`. Waves file: `nights`, `keep_hp`, `dawn_after` (seconds after the last arrival
+  before the rest flees at dawn). JSON files must be added to export filters when exporting.
 - Lab scene: `lab.tscn` + `scripts/lab/lab.gd` (sandbox on `Session.lab_map`, map dropdown reloads the scene, pause,
   Step = one full 30 Hz tick, speed 0.25x-4x, spawn tool Q with type + count (click/drag), wave N, clear, build Z-B,
   stats) and `scripts/lab/lab_panel.gd` (`LabPanel`: generated tabs, search, changed only, R per value, presets,
   reset, write, A/B). Main menu button "Lab (dev)" only in debug builds.
-- Combat in `UnitEngine` (new): soldiers (team 0) hold position and hit/shoot the nearest enemy (reach > 40 px =
-  arrows via `Towers.shoot` with height bonus); enemies with a soldier in reach stop and hit (melee only at the same
-  `eh`, ranged from below gets wall-walk cover). Stats: `dmg_src` per source (`SRC_*`), `kills_kind`, `ttk_sum`,
-  `keep_damage`.
+- Combat in `UnitEngine`: soldiers (team 0) hit/shoot the nearest enemy (reach > 40 px = arrows via `Towers.shoot`
+  with height bonus; ranged soldiers shoot while marching). In a regiment they walk to their slot; melee soldiers not
+  marching/holding chase enemies within `chase` of their slot (same height, no wall between: `_melee_path`). Without
+  a regiment (`ureg` -1, Lab) they stand still. Enemies hit a soldier in reach and walk toward one within `aggro`
+  (melee only at the same `eh`, ranged from below gets wall-walk cover). Targets are checked for team as well as
+  alive (unit slots are reused). Stats: `dmg_src` per source (`SRC_*`), `kills_kind`, `ttk_sum`, `keep_damage`,
+  `reached`, `silver_earned`. Evicting units from new pieces: enemies from any occupied cell, soldiers only from
+  palisades (they may stand on walls, towers, own gates).
 
 ## How traps work (`scripts/engine/traps.gd`, `Traps`, RefCounted, no nodes)
 - Traps are rows in packed arrays (`tr_*`, free list, `n_hi`, max 4000), like units. Defs from `data/traps/` cached
@@ -145,32 +159,48 @@ The game lives or dies on unit count (target: several thousand units fighting at
 ## Project layout
 - `main.tscn` + `scripts/main_menu.gd`: main menu (campaign length Short/Normal/Long, Start battle, Stress test,
   Credits with `Engine.get_license_text()`, Quit). Main scene.
-- `scripts/session.gd` (autoload `Session`): map path, length choice, test flags from `-- --autotest --nights=N --shot=<dir>`.
-- `data/maps/*.json`: one file per map (size, keep rect + hp, rocks, spawns with `from_night`, start resources and
-  regiments, dawn rewards, horde curve: base/growth/hp_growth/runner share/spawn seconds, `nights`).
-  `scripts/map_data.gd` (`MapData`) loads it; `night_plan(map, n, total)` stretches the curve so the last night is
-  always the map's last night whatever the length option.
-- `battle.tscn` + `scripts/battle.gd`: one battle. Phases PREPARE (build, recruit, move) -> NIGHT (spawning, fight)
-  -> DAWN (rewards, `dawn_reinforce`) -> next PREPARE; WON after the last night, LOST when the keep falls. Camera,
-  input (build tools Q/E/T/X, drag lines of palisade, click gate to open/close, box/shift select, right-click move
-  with side-by-side formation), drawing (ground/structures redrawn only on change, overlay every frame), speed
-  1x/2x/3x as extra steps of max 0.05 s, autotest + screenshot mode at the bottom.
-- `scripts/battle_sim.gd` (`BattleSim`, RefCounted, no nodes): tile grid (24 px; empty/rock/palisade/gate/tower/keep,
-  hp per tile), all units in packed arrays (MAX_UNITS 12000, free list, `n_hi`), regiments (`BattleSim.Regiment`,
-  max 24, per-regiment BFS route in `rdist`/`rnext` slices), towers + keep shooting, arrows. Horde route map:
-  weighted 8-direction Dijkstra (bucket queue) from the keep; walls cost `1 + hp/8` per tile so the horde goes
-  around if there is a gap and breaks through if the detour is too long. Building -> full rebuild (~25 ms, done at
-  latest when the night starts: `flush()`); a wall breaking or gate opening only lowers distances, spread over frames
-  (`_lower_cell`/`_spread_lower`, LOWER_BUDGET cells per step). `hnext`/`hdir` are computed lazily per cell (-2 =
-  unknown); `hdir` is a smooth slope direction, plus a per-unit sine weave so the horde moves as a band.
-  Unit stats, building costs and regiment defs are the arrays/consts at the top (one place to tune).
-- `scripts/battle_hud.gd` (`BattleHud`): top bar, build/recruit/start buttons, help line, messages, centre panel.
-  `scripts/minimap.gd` (`Minimap`): Image of the tile grid, units as pixels 4x/s, click/drag to move the camera.
+- `scripts/session.gd` (autoload `Session`): map path, length choice, test flags from
+  `-- --autotest --nights=N --length=short --shot=<dir>`.
+- `data/maps/*.json`: one file per map: terrain (`size`, `base_height`, `layers`), `keep`, `spawns` as
+  `{"rect": [x, y, w, h], "from_night": n}` (Terrain keeps `spawn_from`), `start` (silver, timber, stone, regiment
+  soldier ids), `dawn` rewards (+ per night). Nights, wave size/mix and keep hp are in `data/waves/<map>.json`.
+  `scripts/map_data.gd` (`MapData`): `base_nights(path)`, `night_count(path, mult)`, `curve_night(n, total, base)`
+  stretches the curve (Short/Long) so the last night always matches the map's last night; `WavePlan.plan` takes it.
+- **Thornwick Ford** (`data/maps/thornwick.json`, 160x100): keep on a plateau (height 1) in the west with three ramps
+  (east = main road at y 46-53, north at x 16-21 y 24-27, south at x 16-21 y 72-75), hills (height 2) NW/SW,
+  river gorge (chasm) at x 66-70 with crossings y 13-18 / ford y 46-53 / y 82-86, the Grey Ridge (height 1, crests
+  height 2) at x 92-103 with a road over it (ramps y 44-51) and ramps up to the crests, boulders. Spawns east middle
+  (night 1), north-east (3), south-east (5), north edge (7), south edge (8).
+- `battle.tscn` + `scripts/battle.gd`: one battle on the new engine (Terrain, 3 FlowFields, UnitEngine, Towers with
+  `keep_shoots`, Traps, Regiments, TerrainView, TrapView, BattleCamera). Phases PREPARE (build, traps, recruit,
+  place) -> NIGHT (WavePlan spawns at active spawns, fight) -> DAWN (rewards, traps + standing walls repaired,
+  `regs.reinforce()`) -> next PREPARE; WON after the last night, LOST when keep hp (waves `keep_hp`) hits 0
+  (enemies reaching the keep: `eng.keep_damage`). Night ends when all spawned and none left, or `dawn_after` s after
+  the last arrival (the rest flees). Building only in PREPARE: Z/X/C/V/B pieces (line drag for palisade/stone),
+  T traps (T again = next, E turn), Q remove (full refund if built this prepare phase, else `refund_late`); costs
+  from the data files (timber/stone). Regiments: click/box/shift select, 1-9 select (twice = camera), right click =
+  move (side by side, facing the move; on a wall walk/tower = man it), H hold, F fall back, M man the wall. In PREPARE
+  orders place them instantly; at night they march. Space pause (orders work while paused), F1-F3 speed (steps of max
+  0.05 s), Esc cancel/deselect/pause menu. Field work once per frame like the field test (`_flush_fields` at night
+  start). Autotest + screenshot mode at the bottom.
+- `scripts/engine/regiments.gd` (`Regiments`, RefCounted): max 24 regiments, soldiers are UnitEngine rows with
+  `eng.ureg` (regiment) + `eng.slot` (formation place). Per regiment: goal, facing, center, `r_march` (moving: no
+  chasing), `r_hold`, `r_wall` + `r_run` (wall-walk cells it mans), `r_dist` (BFS from the goal over
+  `Terrain.slinks`, stops once all its soldiers are reached; recomputed one regiment per frame when walls change, or
+  when a soldier ends up outside it). Slots: rows across the facing, pulled in toward the goal if the straight line
+  leaves standable ground / changes height (`_fit`); on walls 3 per row and cell, front row first (`_wall_run`
+  picks a straight run through the nearest wall cell, tower = its 4 cells, face = away from the keep). Soldiers
+  (`UnitEngine._soldier_move`) go straight to their slot when within `r_near` steps of the goal, else follow the
+  BFS. `reinforce()` at dawn: empty regiments lost, others healed, refilled to `regiment_size`, regrouped.
+- `Terrain.slinks`: soldier steps (like `plinks`, but own gates open even when closed); `can_move(a, b, soldier)`.
+- `scripts/battle_hud.gd` (`BattleHud`): top bar (phase, silver/timber/stone, keep, horde), rows built from data
+  (pieces, traps, recruits with costs; HFlowContainer rows that wrap), orders + selection text, start night, help,
+  messages, centre panel. `scripts/minimap.gd` (`Minimap`): Image of heights/pieces/keep/spawns (rebuilt on
+  `walls_version`), units as pixels 4x/s, click/drag to move the camera.
 - `stress_test.tscn` + `scripts/stress_test.gd`: phase 0 stress test (from the menu; Esc returns to menu). Auto-ramps
   units from 2000 (+1000 per ~7 s) while fps >= 57, then shows "RESULT: about N units at 60 fps". VSync is off in
   `project.godot` so fps shows real headroom.
-- **Battlefield foundation** (branch `feature/battlefield-foundation`, milestone 1 steps 1-3; the old `battle.gd` /
-  `BattleSim` still use the flat milestone-1 code until the battle is moved onto these):
+- **Battlefield foundation** (the new engine; the battle, Lab, field test and trap test all use it):
   - `scripts/engine/terrain.gd` (`Terrain`): 24 px grid with `height` (0/1/2), `chasm`, `ramp` (1 + uphill dir),
     `keep`, `spawn`. Loaded from map JSON: `size`, `base_height`, `layers` (height rects, `chasm` rects, then `ramp`
     rects with `up` e/s/w/n; ramp height = cell beyond its top edge - 1), `keep`, `spawns`, `test_wall`.
@@ -257,6 +287,16 @@ The game lives or dies on unit count (target: several thousand units fighting at
   Grate, Snare Net, Arrow Slits, Tipping Board, Bear Trap), new medium enemy Brawler, `TrapView` visuals, trap tool in
   field test and Lab, `trap_test` scene (22/22 checks; 300 traps + 5000 enemies 5.7-5.8 ms logic avg, peak ~10 ms,
   trap step ~0.1 ms). Field test unchanged (3.1 ms). Not checked by the owner yet.
+
+- 2026-11-30: **Real battle on the new engine** on `feature/real-battle` (branched from `feature/traps`, which was
+  not yet approved for main): regiments (`Regiments`: select, box, 1-9, move in formation with facing, hold, fall back,
+  man the wall via stairs, march through own gates), full prepare/night/dawn loop with nights and waves from the
+  waves file, Short/Normal/Long stretch, keep hp + keep shooting, traps and walls repaired at dawn, silver per kill,
+  stone as a third resource, Thornwick Ford rebuilt with height. Old `BattleSim` deleted (stress test kept, it is
+  self-contained). Autotest (simple defence) survives 9 of 10 nights on Normal (keep falls on night 10 after a wall
+  breach, ~2400 horde, logic avg 3.6 ms / peak 5 ms); Short: falls on night 6 of 6. Silver piles up (nothing to
+  spend it on past 18 regiments yet). Field test 3.4 ms, trap test 22/22 (perf 6.1 ms), Lab checks all true.
+  Not checked by the owner yet.
 
 ## To-do list
 The later list lives in `docs/todo.md` (ideas and tasks not yet decided). Add to it when the owner asks; move items to

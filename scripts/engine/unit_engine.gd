@@ -51,6 +51,7 @@ var walker_field: FlowField
 var breaker_field: FlowField
 var towers: Towers                  # settes av Towers (bueskytter-soldater bruker pilene)
 var traps: Traps                    # settes av Traps (fiender sjekker fella i ruten sin hver tick)
+var regs: Regiments                 # settes av Regiments (soldatene marsjerer etter regimentets veikart)
 
 # Per type (fra GameData)
 var kind_count := 0
@@ -68,6 +69,9 @@ var k_wall := PackedFloat32Array()
 var k_keep := PackedFloat32Array()
 var k_color := PackedColorArray()
 var k_weight := PackedInt32Array()
+var k_aggro := PackedFloat32Array()  # fiender: går mot en soldat så nær (samme høyde)
+var k_silver := PackedFloat32Array() # fiender: sølv per drap
+var k_chase := PackedFloat32Array()  # soldater (nærkamp): forlater plassen sin for fiender så nær
 var _crowd_cap := 40
 # Felleregler (data/traps/_rules.json)
 var _throw_med := 0.5
@@ -91,6 +95,9 @@ var hcell := PackedInt32Array()     # rute i nærhetsrutenettet (-1 = ikke med)
 var tgt := PackedInt32Array()       # mål i kamp (-1 = ingen)
 var cool := PackedFloat32Array()    # nedtelling til neste slag/skudd
 var born := PackedFloat32Array()    # når den kom inn (tid til drept)
+var ureg := PackedInt32Array()      # soldat: regimentet den hører til (-1 = ingen, står i ro som i Laben)
+var slot := PackedVector2Array()    # soldat: plassen i formasjonen
+var silver_earned := 0.0            # sølv fra drap (hentes av slaget)
 # Statuser per enhet: nedtelling i sekunder (0 = ingen). s_any = 1 hvis noen er aktive (ellers hoppes alt over).
 var s_any := PackedByteArray()
 var s_mask := PackedByteArray()     # statusene som sist ble tegnet (fargen skrives bare når de endres)
@@ -152,6 +159,9 @@ func _init(terrain: Terrain, walkers: FlowField, breakers: FlowField) -> void:
 	tgt.fill(-1)
 	cool.resize(MAX_UNITS)
 	born.resize(MAX_UNITS)
+	ureg.resize(MAX_UNITS)
+	ureg.fill(-1)
+	slot.resize(MAX_UNITS)
 	ubuf.resize(MAX_UNITS * 12)
 	ubuf.fill(0.0)
 	s_any.resize(MAX_UNITS)
@@ -193,8 +203,19 @@ func _load_kinds() -> void:
 			k_id.append(str((g as Dictionary)["id"]))
 			k_cat.append(cat)
 	kind_count = k_id.size()
-	for arr in [k_team, k_speed, k_size, k_hp, k_dmg, k_rate, k_reach, k_wall, k_keep]:
-		arr.resize(kind_count)
+	# (hver for seg: en pakket tabell i en liste er en kopi)
+	k_team.resize(kind_count)
+	k_speed.resize(kind_count)
+	k_size.resize(kind_count)
+	k_hp.resize(kind_count)
+	k_dmg.resize(kind_count)
+	k_rate.resize(kind_count)
+	k_reach.resize(kind_count)
+	k_wall.resize(kind_count)
+	k_keep.resize(kind_count)
+	k_aggro.resize(kind_count)
+	k_silver.resize(kind_count)
+	k_chase.resize(kind_count)
 	k_label.resize(kind_count)
 	k_color.resize(kind_count)
 	k_weight.resize(kind_count)
@@ -233,6 +254,9 @@ func sync_data() -> void:
 		k_wall[k] = float(d.get("wall_damage", 0.0))
 		k_keep[k] = float(d.get("keep_damage", 0.0))
 		k_weight[k] = maxi(WEIGHT_NAMES.find(str(d.get("weight", "light"))), 0)
+		k_aggro[k] = float(d.get("aggro", 0.0))
+		k_silver[k] = float(d.get("silver", 0.0))
+		k_chase[k] = float(d.get("chase", 0.0))
 	var tr := GameData.flat("traps", "_rules")
 	_throw_med = float(tr.get("throw_medium", 0.5))
 	_throw_heavy = float(tr.get("throw_heavy", 0.15))
@@ -290,6 +314,8 @@ func spawn(k: int, p: Vector2, hp_mult := 1.0) -> int:
 	tgt[i] = -1
 	cool[i] = 0.0
 	born[i] = time
+	ureg[i] = -1
+	slot[i] = p
 	s_any[i] = 0
 	s_mask[i] = 0
 	s_slow_t[i] = 0.0
@@ -333,6 +359,10 @@ func remove(i: int) -> void:
 	alive[i] = 0
 	count -= 1
 	count_kind[kind[i]] -= 1
+	if ureg[i] >= 0:
+		if regs != null:
+			regs.unit_lost(ureg[i])
+		ureg[i] = -1
 	var o := i * 12
 	ubuf[o] = 0.0
 	ubuf[o + 5] = 0.0
@@ -351,6 +381,7 @@ func damage(i: int, dmg: float, src := SRC_TOWER) -> bool:
 		if team[i] == 1:
 			kills += 1
 			ttk_sum[k] += time - born[i]
+			silver_earned += k_silver[k]
 		remove(i)
 		return true
 	return false
@@ -408,7 +439,7 @@ func step(dt: float) -> void:
 				st = _status_tick(i, udt)
 				if st == 1 or st == 3:
 					continue          # død, eller i lufta / svimmel: verken slår eller går
-			if fighting and _horde_fight(i, udt):
+			if fighting and _horde_fight(i, udt, st != 2):
 				continue
 			if st == 2:
 				continue              # holdt fast: kan slå, men ikke gå
@@ -607,26 +638,50 @@ func _tint(i: int, m: int) -> void:
 	ubuf[o + 10] = col.b
 
 
-# Fiende: står det en soldat innen rekkevidde, stopper den og slår. Returnerer true hvis den sloss.
-func _horde_fight(i: int, dt: float) -> bool:
+# Fiende: står en soldat innen rekkevidde, slår den. Står en soldat litt lenger unna ("Notice soldiers", samme høyde,
+# ingen mur mellom), går den mot soldaten. Returnerer true hvis den sloss eller gikk mot en soldat.
+func _horde_fight(i: int, dt: float, can_walk: bool) -> bool:
 	var k := kind[i]
 	if k_dmg[k] <= 0.0:
 		return false
 	var p := pos[i]
 	var reach := k_reach[k] + k_size[k] * 0.5
 	var ranged := k_reach[k] > MELEE_MAX
+	var look := maxf(reach + 4.0, k_aggro[k])
 	var tg := tgt[i]
-	if (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0 or (tg >= 0 and alive[tg] == 0):
-		tg = find_nearest(p, 0, int(ceil(reach / HASH_CELL)), reach * reach)
-		if tg >= 0 and not ranged and t.eh[t.cell_at(pos[tg])] != t.eh[t.cell_at(p)]:
-			tg = -1           # nærkamp når ikke opp på muren
+	var lost := tg >= 0 and (alive[tg] == 0 or team[tg] != 0)
+	if lost:
+		tg = -1
+	if lost or (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0:
+		tg = find_nearest(p, 0, int(ceil(look / HASH_CELL)), look * look)
+		if tg >= 0 and not ranged and not _melee_path(p, pos[tg]):
+			tg = -1           # nærkamp når ikke opp på muren, og ikke gjennom en mur
 		tgt[i] = tg
-	if tg < 0 or alive[tg] == 0:
+	if tg < 0:
 		return false
+	var tp := pos[tg]
+	var r := reach + k_size[kind[tg]] * 0.5
+	var d2 := p.distance_squared_to(tp)
+	if d2 > r * r:
+		if not can_walk or ranged or d2 > look * look * 1.5:
+			return false
+		# Gå mot soldaten
+		var spd := k_speed[k]
+		if s_any[i] == 1 and s_slow_t[i] > 0.0:
+			spd *= 1.0 - s_slow[i]
+		var c0 := t.cell_at(p)
+		var np := _try_move(p, c0, p + ((tp - p).normalized() * spd + sep[i]) * dt)
+		if np == p:
+			tgt[i] = -1       # sperret: følg veikartet igjen
+			return false
+		pos[i] = np
+		ubuf[i * 12 + 3] = np.x
+		ubuf[i * 12 + 7] = np.y
+		return true
 	var c := cool[i] - dt
 	if c <= 0.0:
 		var dmg := k_dmg[k]
-		if ranged and t.eh[t.cell_at(pos[tg])] > t.eh[t.cell_at(p)]:
+		if ranged and t.eh[t.cell_at(tp)] > t.eh[t.cell_at(p)]:
 			dmg *= HeightRules.cover_factor()
 		damage(tg, dmg, SRC_ENEMY)
 		c += 1.0 / k_rate[k]
@@ -634,44 +689,119 @@ func _horde_fight(i: int, dt: float) -> bool:
 	return true
 
 
-# Soldat: står i ro og slår/skyter nærmeste fiende innen rekkevidde.
+# Kan en fiende i a gå bort og slå en soldat i b? Samme høyde og ingen mur imellom (sjekker midtpunktet).
+func _melee_path(a: Vector2, b: Vector2) -> bool:
+	var ca := t.cell_at(a)
+	var cb := t.cell_at(b)
+	if t.eh[ca] != t.eh[cb]:
+		return false
+	if ca == cb or t.can_move(ca, cb):
+		return true
+	var cm := t.cell_at((a + b) * 0.5)
+	return cm != ca and cm != cb and t.can_move(ca, cm) and t.can_move(cm, cb)
+
+
+# Soldat: slår/skyter nærmeste fiende innen rekkevidde. I et regiment går den til plassen sin i formasjonen
+# (regimentets veikart, så den finner trapper og porter). Nærkamp-soldater som ikke marsjerer eller holder,
+# forlater plassen for fiender innen "Chase distance" fra plassen, og går tilbake etterpå.
+# Uten regiment (Laben) står den i ro.
 func _soldier(i: int, dt: float) -> void:
 	var k := kind[i]
-	var c := cool[i] - dt
-	if c > 0.0:
-		cool[i] = c
-		return
 	var p := pos[i]
+	var ri := ureg[i]
+	var in_reg := ri >= 0 and regs != null
 	var ranged := k_reach[k] > MELEE_MAX
-	var max_r := k_reach[k] + k_size[k] * 0.5
-	if ranged:
-		max_r = HeightRules.range_for(k_reach[k], Terrain.MAX_HEIGHT + 1)
+	var reach := k_reach[k] + k_size[k] * 0.5
+	var chase := 0.0
+	if in_reg and not ranged and regs.r_march[ri] == 0 and regs.r_hold[ri] == 0:
+		chase = k_chase[k]
+	var c := cool[i] - dt
 	var tg := tgt[i]
-	if tg < 0 or alive[tg] == 0 or (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0:
-		tg = find_nearest(p, 1, int(ceil(max_r / HASH_CELL)), max_r * max_r)
-		tgt[i] = tg
-	if tg < 0:
-		cool[i] = 0.0
-		return
-	var levels := int(t.eh[t.cell_at(p)]) - int(t.eh[t.cell_at(pos[tg])])
-	var d2 := p.distance_squared_to(pos[tg])
-	if ranged:
-		var r := HeightRules.range_for(k_reach[k], levels)
-		if d2 > r * r:
-			cool[i] = 0.0
-			return
-		var dmg := HeightRules.damage_for(k_dmg[k], levels)
-		if towers != null:
-			towers.shoot(p, tg, dmg, SRC_SOLDIER)
+	if tg >= 0 and (alive[tg] == 0 or team[tg] != 1):
+		tg = -1
+	if (i + frame) % (SEP_SLICES * TICK_GROUPS) == 0 or (tg < 0 and c <= 0.0 and (i + frame) % (TICK_GROUPS * 2) == 0):
+		if ranged:
+			var max_r := HeightRules.range_for(k_reach[k], Terrain.MAX_HEIGHT + 1)
+			tg = find_nearest(p, 1, int(ceil(max_r / HASH_CELL)), max_r * max_r)
 		else:
-			damage(tg, dmg, SRC_SOLDIER)
-	else:
-		var r := k_reach[k] + k_size[k] * 0.5 + k_size[kind[tg]] * 0.5
-		if d2 > r * r or levels != 0:
-			cool[i] = 0.0
-			return
-		damage(tg, k_dmg[k], SRC_SOLDIER)
-	cool[i] = 1.0 / k_rate[k]
+			var from := slot[i] if chase > 0.0 else p
+			var look := maxf(chase, reach + 6.0)
+			tg = find_nearest(from, 1, int(ceil(look / HASH_CELL)), look * look)
+			if tg >= 0 and not _melee_path(p, pos[tg]):
+				tg = -1
+		tgt[i] = tg
+	var goal := slot[i] if in_reg else p
+	if tg >= 0:
+		var tp := pos[tg]
+		var d2 := p.distance_squared_to(tp)
+		var levels := int(t.eh[t.cell_at(p)]) - int(t.eh[t.cell_at(tp)])
+		if ranged:
+			if c <= 0.0:
+				var r := HeightRules.range_for(k_reach[k], levels)
+				if d2 <= r * r:
+					var dmg := HeightRules.damage_for(k_dmg[k], levels)
+					if towers != null:
+						towers.shoot(p, tg, dmg, SRC_SOLDIER)
+					else:
+						damage(tg, dmg, SRC_SOLDIER)
+					c = 1.0 / k_rate[k]
+		else:
+			var r := reach + k_size[kind[tg]] * 0.5
+			if d2 <= r * r and levels == 0:
+				if c <= 0.0:
+					damage(tg, k_dmg[k], SRC_SOLDIER)
+					c = 1.0 / k_rate[k]
+				goal = p          # står og slåss
+			elif chase > 0.0 and levels == 0 and slot[i].distance_squared_to(tp) <= chase * chase * 1.5:
+				goal = tp + (p - tp).normalized() * (r * 0.7)
+	cool[i] = maxf(c, 0.0)
+	if in_reg:
+		_soldier_move(i, k, p, goal, dt)
+
+
+# Soldaten går mot goal: rett dit når den er nær målet til regimentet, ellers etter regimentets veikart.
+func _soldier_move(i: int, k: int, p: Vector2, goal: Vector2, dt: float) -> void:
+	var to := goal - p
+	var dl := to.length()
+	if dl < 0.75:
+		return
+	var spd := k_speed[k]
+	var c := t.cell_at(p)
+	var ri := ureg[i]
+	var np := p
+	var direct := t.cell_at(goal) == c or regs.near(ri, c)
+	if direct:
+		var stp := minf(spd * dt, dl)
+		np = _try_move(p, c, p + to / dl * stp, true)
+		if np.distance_squared_to(p) < stp * stp * 0.04:
+			direct = false    # sperret (hjørne, trapp): følg veikartet
+	if not direct:
+		var nx := regs.next_cell(ri, c)
+		if nx >= 0:
+			# Litt spredning rundt midten av rutene, så de ikke går på én rekke
+			var aim := t.cell_center(nx) + Vector2(float((i * 7) % 9) - 4.0, float((i * 13) % 9) - 4.0) * 1.5
+			var d := aim - p
+			var dd := d.length()
+			if dd > 0.01:
+				np = _try_move(p, c, p + d / dd * minf(spd * dt, dd + 4.0), true)
+	if np != p:
+		pos[i] = np
+		var o := i * 12
+		ubuf[o + 3] = np.x
+		ubuf[o + 7] = np.y
+
+
+## Farge på en soldat: lysere når regimentet er valgt.
+func set_highlight(i: int, amount: float) -> void:
+	if alive[i] == 0:
+		return
+	var col := k_color[kind[i]]
+	if amount > 0.0:
+		col = col.lerp(Color(1, 1, 1), amount)
+	var o := i * 12
+	ubuf[o + 8] = col.r
+	ubuf[o + 9] = col.g
+	ubuf[o + 10] = col.b
 
 
 func _move_horde(i: int, dt: float) -> void:
@@ -725,18 +855,19 @@ func _move_horde(i: int, dt: float) -> void:
 
 
 # Flytter fra p mot np hvis terrenget tillater det; ellers gli langs kanten (bare x eller bare y).
-func _try_move(p: Vector2, c: int, np: Vector2) -> Vector2:
+# soldier = dine soldater (går gjennom egne porter).
+func _try_move(p: Vector2, c: int, np: Vector2, soldier := false) -> Vector2:
 	np = np.clamp(Vector2.ONE, t.world_size - Vector2.ONE)
 	var nc := t.cell_at(np)
-	if nc == c or t.can_move(c, nc):
+	if nc == c or t.can_move(c, nc, soldier):
 		return np
 	var px := Vector2(np.x, p.y)
 	var cx := t.cell_at(px)
-	if cx == c or t.can_move(c, cx):
+	if cx == c or t.can_move(c, cx, soldier):
 		return px
 	var py := Vector2(p.x, np.y)
 	var cy := t.cell_at(py)
-	if cy == c or t.can_move(c, cy):
+	if cy == c or t.can_move(c, cy, soldier):
 		return py
 	return p
 
@@ -866,7 +997,10 @@ func evict_from(placed: PackedInt32Array) -> void:
 		if alive[i] == 0:
 			continue
 		var c := t.cell_at(pos[i])
-		if not mark.has(c) or not t.occupied(c):
+		if not mark.has(c):
+			continue
+		# Fiender kan ikke stå i biter; soldater kan stå på murganger, tårn og i egne porter, bare ikke i palisader
+		if (team[i] == 1 and not t.occupied(c)) or (team[i] == 0 and t.piece[c] != Terrain.P_PALISADE):
 			continue
 		var best := -1
 		for k in 8:

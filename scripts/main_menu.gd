@@ -23,7 +23,7 @@ func _ready() -> void:
 	title.add_theme_color_override("font_color", Color(0.95, 0.75, 0.45))
 	v.add_child(title)
 	v.add_child(_label("Hold the last towns of Vellmark against the Gloam.", 17))
-	v.add_child(_label("(working title, milestone 1 prototype)", 12))
+	v.add_child(_label("(working title, prototype)", 12))
 
 	var map := MapData.load_map(Session.map_path)
 	var mname: String = map.get("name", "?")
@@ -40,7 +40,7 @@ func _ready() -> void:
 	lrow.add_child(_label("Campaign length:", 15))
 	for id in Session.LENGTHS:
 		var lid: String = id
-		var nights := MapData.night_count(map, float(Session.LENGTHS[lid]))
+		var nights := MapData.night_count(Session.map_path, float(Session.LENGTHS[lid]))
 		var b := _button("%s (%d nights)" % [Session.LENGTH_LABELS[lid], nights], func() -> void: _pick_length(lid))
 		b.toggle_mode = true
 		lrow.add_child(b)

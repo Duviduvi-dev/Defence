@@ -1,10 +1,11 @@
 {
 	"id": "_rules",
-	"label": "Breaker route",
+	"label": "Building rules",
 	"order": 100,
 	"rules": true,
-	"desc": "How breakers choose where to break through.",
+	"desc": "How breakers choose where to break through, and refunds.",
 	"values": {
-		"breaker_hp_per_step": {"value": 20, "min": 1, "max": 500, "step": 1, "label": "Wall hp per extra step", "desc": "Breakers count a wall as 1 + hp / this many steps of walking. Lower = they prefer walking around."}
+		"breaker_hp_per_step": {"value": 20, "min": 1, "max": 500, "step": 1, "label": "Wall hp per extra step", "desc": "Breakers count a wall as 1 + hp / this many steps of walking. Lower = they prefer walking around."},
+		"refund_late": {"value": 0.5, "min": 0, "max": 1, "step": 0.05, "label": "Refund for older buildings", "desc": "Share of the cost you get back when you remove a piece or trap built before an earlier night (built in this prepare phase = full refund)."}
 	}
 }

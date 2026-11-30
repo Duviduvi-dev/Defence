@@ -14,7 +14,8 @@ static func wave_id_for_map(map_path: String) -> String:
 
 
 ## {"count", "hp_mult", "seconds", "kinds": PackedInt32Array, "weights": PackedFloat32Array}
-static func plan(eng: UnitEngine, wave_id: String, n: int) -> Dictionary:
+## n kan være et desimaltall (kampanjelengden strekker kurven, se MapData.curve_night).
+static func plan(eng: UnitEngine, wave_id: String, n: float) -> Dictionary:
 	var w := GameData.flat("waves", wave_id)
 	var base := float(w.get("base", 150.0))
 	var growth := float(w.get("growth", 1.35))
@@ -24,7 +25,7 @@ static func plan(eng: UnitEngine, wave_id: String, n: int) -> Dictionary:
 		if eng.k_team[k] != 1:
 			continue
 		var d := GameData.flat("enemies", eng.k_id[k])
-		if float(d.get("from_night", 1.0)) > n:
+		if float(d.get("from_night", 1.0)) > n + 0.01:
 			continue
 		var share := float(d.get("wave_share", 0.0))
 		if share > 0.0:

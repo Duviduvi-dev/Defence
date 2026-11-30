@@ -8,39 +8,48 @@ All tekst i spillet er på engelsk. Kommentarene i koden er på norsk.
 3. Velg lengde (Short 6 / Normal 10 / Long 14 netter) og trykk **Start battle**.
    **Stress test** i menyen er den gamle ytelsestesten (Esc tar deg tilbake til menyen).
 
-## Milepæl 1: første spillbare slag (kartet Thornwick Ford)
-Borgen står til venstre. Horden (kalde ruter: lilla **Husks** = trege, blå **Runners** = raske) kommer fra øst
-gjennom åpningene i to fjellrygger. Flere innganger åpner seg utover nettene.
-Dine soldater er varme firkanter: oransje **Levy spears** (nærkamp), gule **Archers** (skyter over murer).
+## Slaget: Thornwick Ford (på den nye motoren)
+Borgen står på et platå i vest. Opp til platået går det **tre ramper**: hovedveien i øst, én i nord og én i sør.
+Midt på kartet går en **elvekløft** fra nord til sør med tre overganger (vadestedet i midten), og lenger øst deler
+**Den grå ryggen** (høyt terreng med to topper) markene. Horden kommer fra øst; nye innganger åpner seg natt 3
+(nordøst), 5 (sørøst), 7 og 8 (nord- og sørkanten). Murer leder horden rundt: stenger du østrampen, går den til
+nord- eller sørrampen. Stenger du alt, samler den seg ved muren nærmest borgen, og murbryterne slår hull.
 
 Hver runde har tre faser:
-- **Forbered:** bygg, rekrutter og flytt regimenter. Ingen tidspress. Trykk **Start night** (eller Enter).
-- **Natt:** horden kommer. Flytt regimentene dit det trengs, åpne/lukk porter. Du kan pause når som helst og gi ordre mens spillet står.
-- **Daggry:** sølv og tømmer, og regimentene fylles opp igjen. Et regiment som mistet alle soldatene er borte for godt.
-Du taper hvis borgen faller. Du vinner hvis du overlever siste natt.
+- **Forbered:** bygg, legg feller, rekrutter og plasser regimenter. Ingen tidspress. Trykk **Start night** (Enter).
+- **Natt:** horden kommer. Flytt regimentene, åpne/lukk porter. Pause når som helst, og gi ordre mens spillet står.
+- **Daggry:** sølv, tømmer og stein. Feller og murer som står blir reparert, regimentene fylles opp igjen.
+  Et regiment som mistet alle soldatene er borte for godt. Er det noen fiender igjen lenge etter at de siste kom,
+  flykter de ved daggry.
+Du taper hvis borgen faller (streken over borgen). Du vinner hvis du overlever siste natt. Borgen skyter selv også.
+Lengde i menyen: Short 6 / Normal 10 / Long 14 netter (siste natt er like stor uansett).
 
 ### Bygge (bare i forberedelsen)
-- **Q** Palisade (5 tømmer per rute): hold venstre knapp og dra for å lage en rett mur.
-- **E** Port (20): dine soldater går alltid gjennom. Klikk på en port for å åpne den – da slipper horden også gjennom.
-- **T** Bueskyttertårn (60): skyter av seg selv. Ringen viser rekkevidden.
-- **X** Riv: gir halve prisen tilbake.
-- Høyreklikk eller Esc avbryter verktøyet. Rødt felt = kan ikke bygge der (for nær der horden kommer inn).
-Horden går rundt murene hvis den finner en åpning, og slår seg gjennom hvis veien rundt er for lang.
+- **Z** Palisade, **X** Steinmur (dra en rett linje), **C** Trapp, **V** Port, **B** Bueskyttertårn (2x2).
+- **T** Feller (trykk T igjen for neste felle, **E** snur den). Knappene viser prisen: t = tømmer, s = stein.
+- **Q** Riv (dra over flere): alt du har bygget i denne forberedelsen får du **fullt** tilbake, eldre ting halvparten.
+- Klikk på en port for å åpne/lukke. **Dine soldater går alltid gjennom egne porter**, også stengte.
+- Høyreklikk eller Esc avbryter verktøyet.
 
-### Regimenter
-- Klikk på et regiment (eller flagget) for å velge det. Dra en boks for å velge flere. Shift + klikk legger til.
-- **Høyreklikk** = gå dit. Flere regimenter stiller seg opp side om side, vendt den veien de går.
-- Rekrutter nye med knappene nede (koster sølv). Sølv får du for hver drept fiende og ved daggry.
+### Regimenter (Levy spears og Archers)
+- Klikk på et regiment (eller flagget) for å velge det. Dra en boks for flere. Shift + klikk legger til.
+  **1–9** velger regiment nummer 1–9 (trykk to ganger: kameraet hopper dit).
+- **Høyreklikk** = gå dit, side om side og vendt den veien de går. **Høyreklikk på en steinmur eller et tårn** =
+  bemann muren: de stiller seg på murgangen, vendt utover. De trenger en trapp opp.
+- **H** Hold: stå og hold linja (spydmennene løper ikke etter fiender). Trykk igjen for å løse opp.
+- **F** Trekk tilbake til borgen. **M** Bemann nærmeste mur.
+- I forberedelsen settes regimentene rett på plass. Om natta marsjerer de (opp trapper, gjennom porter).
+- Bueskyttere på murer og tårn skyter lenger og hardere (høydebonus), og tar mindre skade nedenfra.
+- Rekrutter nye med knappene (koster sølv). Sølv får du for hver drept fiende og ved daggry.
 
 ### Kamera og tid
 - **WASD** / piltaster / musa mot skjermkanten / hold midtre museknapp: flytt kameraet. **Hjulet**: zoom.
 - Minikartet nede til høyre: klikk eller dra for å hoppe dit.
-- **Space**: pause. **1 / 2 / 3**: fart 1x / 2x / 3x. **Esc**: pausemeny (Resume / Main menu).
+- **Space**: pause. **F1 / F2 / F3**: fart 1x / 2x / 3x (tallene brukes til regimentene nå). **Esc**: pausemeny.
 
 ## Slagmarken med høyde og byggebiter (Field test)
 Nytt grunnlag for slaget med **høyde**: bakke, forhøyning og høyt terreng, klipper og kløfter som horden ikke kommer
-over, og ramper som kobler nivåene. Nå også **byggebiter**. Det gamle slaget (Thornwick Ford) bruker fortsatt det
-flate kartet; det flyttes over til dette senere.
+over, og ramper som kobler nivåene, og **byggebiter**. Slaget bruker nå denne motoren; Field test er et testkart.
 
 **Starte:** F5 → hovedmenyen → **Field test (dev)**. Kartet er en lang dal fra øst, en kløft med én bru, en haug
 med ramper på begge sider, og en rampe opp til platået med borgen i vest. 3000 fiender kommer fra østenden
@@ -128,7 +137,9 @@ fint å prøve feller i: bygg steinmur langs sidene først hvis du vil ha murfel
 
 ## Det jeg vil vite fra deg
 - Føles det riktig å bygge og flytte regimenter? Noe som er tungvint?
-- Er nettene for lange, for lette eller for vanskelige? (Min automatiske test med et enkelt forsvar klarer 8 av 10.)
+- Er nettene for lange, for lette eller for vanskelige? (Min automatiske test med et enkelt forsvar klarer 9 av 10 på Normal.)
+- Er det greit at regimentene settes rett på plass i forberedelsen, og marsjerer om natta?
+- Fungerer "bemann muren" (høyreklikk på muren eller M) slik du venter?
 - Ser horden og hæren lesbare ut når du zoomer ut?
 
 ## For Claude (tester)

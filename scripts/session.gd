@@ -1,6 +1,6 @@
 extends Node
 ## Autoload "Session": valg fra hovedmenyen som slaget trenger (kart, lengde på kampanjen),
-## og testmodus fra kommandolinjen (-- --autotest --nights=3).
+## og testmodus fra kommandolinjen (-- --autotest --nights=3 --length=short).
 
 const LENGTHS := {"short": 0.6, "normal": 1.0, "long": 1.4}
 const LENGTH_LABELS := {"short": "Short", "normal": "Normal", "long": "Long"}
@@ -20,6 +20,10 @@ func _ready() -> void:
 			autotest = true
 		elif arg.begins_with("--nights="):
 			autotest_nights = maxi(1, int(arg.get_slice("=", 1)))
+		elif arg.begins_with("--length="):
+			var lid := arg.get_slice("=", 1)
+			if LENGTHS.has(lid):
+				length_id = lid
 		elif arg.begins_with("--labmap="):
 			lab_map = arg.get_slice("=", 1)
 		elif arg.begins_with("--size="):

@@ -45,11 +45,13 @@ var towers := PackedInt32Array()     # alle tårn (øvre venstre rute)
 var eh := PackedByteArray()          # effektiv høyde (terreng + løft fra bit)
 var plinks := PackedByteArray()      # lovlige steg med byggebiter (vandrere, enheter)
 var blinks := PackedByteArray()      # lovlige steg for murbrytere (biter kan brytes gjennom)
+var slinks := PackedByteArray()      # lovlige steg for dine soldater (som plinks, men de går gjennom egne porter)
 var nb := PackedInt32Array()         # forskyvning i tabellen for hver av de 8 retningene
 
 var keep_rect := Rect2i()
 var keep_center := Vector2.ZERO
 var spawns: Array[Rect2i] = []
+var spawn_from := PackedInt32Array() # første natt hver inngang brukes ("from_night" i kartet, 1 = fra start)
 var ramp_rects: Array = []           # [Rect2i, retning oppover, lav høyde] (til tegning)
 var test_wall := Rect2i()            # forhåndsmur for testen (tasten G)
 
@@ -117,6 +119,7 @@ func _build(d: Dictionary) -> void:
 	eh.resize(cells)
 	plinks.resize(cells)
 	blinks.resize(cells)
+	slinks.resize(cells)
 	nb.resize(8)
 	for k in 8:
 		nb[k] = int(DY[k]) * gw + int(DX[k])
@@ -142,14 +145,22 @@ func _build(d: Dictionary) -> void:
 	_fill(keep, keep_rect, 1)
 	keep_center = (Vector2(keep_rect.position) + Vector2(keep_rect.size) * 0.5) * TILE
 	for s in d.get("spawns", []):
-		# To formater: [x, y, b, h] eller {"at": [x, y]} (gamle kart: en stripe på 2 x 7 ruter rundt punktet)
+		# Formater: [x, y, b, h], {"rect": [x, y, b, h], "from_night": n} eller {"at": [x, y]}
+		# (gamle kart: en stripe på 2 x 7 ruter rundt punktet)
 		var r := Rect2i()
+		var from := 1
 		if s is Dictionary:
-			var at: Array = (s as Dictionary).get("at", [0, 0])
-			r = _rect([int(at[0]) - 1, int(at[1]) - 3, 2, 7])
+			var sd: Dictionary = s
+			from = int(sd.get("from_night", 1))
+			if sd.has("rect"):
+				r = _rect(sd["rect"])
+			else:
+				var at: Array = sd.get("at", [0, 0])
+				r = _rect([int(at[0]) - 1, int(at[1]) - 3, 2, 7])
 		else:
 			r = _rect(s)
 		spawns.append(r)
+		spawn_from.append(from)
 		_fill(spawn, r, 1)
 	test_wall = _rect(d.get("test_wall", [0, 0, 0, 0]))
 	_compute_links()
@@ -312,7 +323,9 @@ func _piece_links(c: int) -> void:
 	var y := c / gw
 	var pm := 0
 	var bm := 0
+	var sm := 0
 	var ok_c := chasm[c] == 0 and not blocks(c)
+	var sok_c := chasm[c] == 0 and piece[c] != P_PALISADE
 	for k in 4:
 		var nx: int = x + int(DX[k])
 		var ny: int = y + int(DY[k])
@@ -322,6 +335,8 @@ func _piece_links(c: int) -> void:
 		var p_ok := ok_c and chasm[n] == 0 and not blocks(n) and _step_eff(c, n, k)
 		if p_ok:
 			pm |= 1 << k
+		if sok_c and chasm[n] == 0 and piece[n] != P_PALISADE and _step_eff(c, n, k):
+			sm |= 1 << k
 		if wall[c] > 0.0 or wall[n] > 0.0:
 			if (links[c] & (1 << k)) != 0:
 				bm |= 1 << k
@@ -335,18 +350,22 @@ func _piece_links(c: int) -> void:
 		var n := c + nb[k]
 		var m1 := y * gw + nx
 		var m2 := ny * gw + x
-		if not ok_c or chasm[n] == 1 or chasm[m1] == 1 or chasm[m2] == 1:
-			continue
-		if blocks(n) or blocks(m1) or blocks(m2):
+		if chasm[c] == 1 or chasm[n] == 1 or chasm[m1] == 1 or chasm[m2] == 1:
 			continue
 		var h := eh[c]
 		if eh[n] != h or eh[m1] != h or eh[m2] != h:
+			continue
+		# Soldater: skrått forbi alt unntatt palisade (portene er deres egne)
+		if sok_c and piece[n] != P_PALISADE and piece[m1] != P_PALISADE and piece[m2] != P_PALISADE:
+			sm |= 1 << k
+		if not ok_c or blocks(n) or blocks(m1) or blocks(m2):
 			continue
 		pm |= 1 << k
 		if wall[c] <= 0.0 and wall[n] <= 0.0 and wall[m1] <= 0.0 and wall[m2] <= 0.0:
 			bm |= 1 << k
 	plinks[c] = pm
 	blinks[c] = bm
+	slinks[c] = sm
 
 
 func _refresh_area(x0: int, y0: int, x1: int, y1: int) -> void:
@@ -372,7 +391,8 @@ func cell_center(c: int) -> Vector2:
 
 
 # Kan en enhet gå fra rute a til rute b (naboer, også skrått)? Byggebiter og høyde regnes med.
-func can_move(a: int, b: int) -> bool:
+## soldier = dine soldater (slinks: de går gjennom egne porter, også stengte).
+func can_move(a: int, b: int, soldier := false) -> bool:
 	if a == b:
 		return true
 	var ax := a % gw
@@ -381,16 +401,17 @@ func can_move(a: int, b: int) -> bool:
 	var dy := (b / gw) - (a / gw)
 	if dx < -1 or dx > 1 or dy < -1 or dy > 1:
 		return false
+	var lk := slinks[a] if soldier else plinks[a]
 	if dx == 0 or dy == 0:
 		var k := 0 if dx == 1 else (2 if dx == -1 else (1 if dy == 1 else 3))
-		return (plinks[a] & (1 << k)) != 0
+		return (lk & (1 << k)) != 0
 	var kd := 4 if (dx == 1 and dy == 1) else (5 if dx == -1 and dy == 1 else (6 if dx == -1 else 7))
-	if (plinks[a] & (1 << kd)) != 0:
+	if (lk & (1 << kd)) != 0:
 		return true
 	# Skrått: gå via en av de to rette nabo-rutene
 	var m1 := a + dx
 	var m2 := a + dy * gw
-	return (can_move(a, m1) and can_move(m1, b)) or (can_move(a, m2) and can_move(m2, b))
+	return (can_move(a, m1, soldier) and can_move(m1, b, soldier)) or (can_move(a, m2, soldier) and can_move(m2, b, soldier))
 
 
 # Står det en bit her som en fiende på bakken ikke kan være inni? (palisade, stengt port, mur, tårn)

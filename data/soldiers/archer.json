@@ -1,15 +1,19 @@
 {
 	"id": "archer",
 	"label": "Archer",
+	"regiment": "Archers",
 	"order": 2,
 	"desc": "Ranged soldier. Best on wall walks and towers (height bonus).",
 	"values": {
 		"hp": {"value": 10, "min": 1, "max": 500, "step": 1, "label": "Hit points", "desc": "Damage it can take."},
-		"speed": {"value": 46, "min": 0, "max": 200, "step": 1, "label": "Speed", "unit": "px/s", "desc": "Marching speed (used when regiments move; in the Lab soldiers hold position)."},
+		"speed": {"value": 46, "min": 0, "max": 200, "step": 1, "label": "Speed", "unit": "px/s", "desc": "Marching speed."},
 		"size": {"value": 3.6, "min": 1, "max": 24, "step": 0.5, "label": "Size", "unit": "px", "desc": "Body size."},
 		"damage": {"value": 3, "min": 0, "max": 100, "step": 0.5, "label": "Damage", "desc": "Damage per arrow (before height bonus)."},
 		"attack_rate": {"value": 0.77, "min": 0.1, "max": 6, "step": 0.05, "label": "Attacks per second", "desc": "How often it shoots."},
 		"reach": {"value": 160, "min": 2, "max": 400, "step": 1, "label": "Attack reach", "unit": "px", "desc": "Up to 40 px = melee (only at the same height). More = ranged, with arrows and height bonus."},
+		"chase": {"value": 0, "min": 0, "max": 300, "step": 1, "label": "Chase distance", "unit": "px", "desc": "Melee only: leaves its place in the formation for enemies this close to it, then returns. 0 = never leaves. Regiments on Hold never chase."},
+		"regiment_size": {"value": 30, "min": 1, "max": 200, "step": 1, "label": "Soldiers per regiment", "desc": "Soldiers in a full regiment (refilled at dawn)."},
+		"cost_silver": {"value": 120, "min": 0, "max": 2000, "step": 5, "label": "Cost: silver", "desc": "Silver to recruit one regiment."},
 		"color": {"value": "#7fd17a", "type": "color", "label": "Colour", "desc": "Colour on the battlefield."}
 	}
 }

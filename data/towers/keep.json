@@ -1,0 +1,12 @@
+{
+	"id": "keep",
+	"label": "Keep",
+	"order": 2,
+	"desc": "The keep shoots the nearest enemy by itself, like a tower on top of the keep (height bonus from its roof).",
+	"values": {
+		"range": {"value": 210, "min": 0, "max": 600, "step": 5, "label": "Range", "unit": "px", "desc": "Range against a target at the same height (height bonus comes on top). 0 = the keep does not shoot."},
+		"cooldown": {"value": 0.35, "min": 0.05, "max": 5, "step": 0.05, "label": "Time between shots", "unit": "s", "desc": "Seconds between arrows."},
+		"damage": {"value": 7, "min": 0, "max": 200, "step": 0.5, "label": "Damage", "desc": "Damage per arrow (before height bonus)."},
+		"roof": {"value": 2, "min": 0, "max": 2, "step": 1, "label": "Roof height (levels)", "desc": "Levels the keep's roof is above its ground (counts for the height bonus)."}
+	}
+}

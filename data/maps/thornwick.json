@@ -1,43 +1,60 @@
 {
 	"id": "thornwick",
 	"name": "Thornwick Ford",
-	"desc": "A walled keep at the river ford. Two rock ridges split the eastern fields into narrow passes.",
+	"desc": "The keep stands on a plateau in the west, reached by three ramps. A river gorge cuts the map from north to south with three crossings (the ford in the middle), and the Grey Ridge splits the eastern fields. More routes open as the nights go on.",
 	"size": [160, 100],
-	"nights": 10,
-	"keep": [12, 46, 5, 8],
+	"base_height": 0,
+	"layers": [
+		{"note": "plateau with the keep", "rect": [0, 28, 36, 44], "height": 1},
+		{"note": "north hills", "rect": [0, 0, 30, 22], "height": 2},
+		{"rect": [30, 0, 8, 12], "height": 2},
+		{"note": "south hills", "rect": [0, 78, 30, 22], "height": 2},
+		{"rect": [30, 88, 8, 12], "height": 2},
+		{"note": "the Grey Ridge (raised ground) with two high crests", "rect": [92, 18, 12, 64], "height": 1},
+		{"rect": [95, 24, 6, 16], "height": 2},
+		{"rect": [95, 56, 6, 18], "height": 2},
+		{"note": "boulders (high, nobody climbs them)", "rect": [120, 30, 4, 4], "height": 2},
+		{"rect": [126, 66, 5, 3], "height": 2},
+		{"rect": [80, 26, 3, 5], "height": 2},
+		{"rect": [80, 72, 4, 3], "height": 2},
+		{"rect": [48, 36, 3, 3], "height": 2},
+		{"rect": [50, 62, 4, 3], "height": 2},
+		{"rect": [140, 48, 3, 4], "height": 2},
+		{"note": "river gorge: north crossing y 13-18, the ford y 46-53, south crossing y 82-86", "chasm": [66, 0, 4, 13]},
+		{"chasm": [67, 19, 4, 14]},
+		{"chasm": [66, 33, 4, 13]},
+		{"chasm": [66, 54, 5, 13]},
+		{"chasm": [67, 67, 4, 15]},
+		{"chasm": [66, 87, 4, 13]},
+		{"note": "ramps up to the plateau: east (main road), north, south", "ramp": [36, 46, 4, 8], "up": "w"},
+		{"ramp": [16, 24, 6, 4], "up": "s"},
+		{"ramp": [16, 72, 6, 4], "up": "n"},
+		{"note": "road over the Grey Ridge", "ramp": [104, 44, 3, 8], "up": "w"},
+		{"ramp": [89, 44, 3, 8], "up": "e"},
+		{"note": "ramps from the ridge road up to the crests", "ramp": [97, 40, 3, 2], "up": "n"},
+		{"ramp": [97, 54, 3, 2], "up": "s"}
+	],
+	"keep": [10, 46, 6, 8],
 	"keep_hp": 2000,
+	"spawns": [
+		{"rect": [156, 42, 4, 14], "from_night": 1},
+		{"rect": [156, 6, 4, 12], "from_night": 3},
+		{"rect": [156, 82, 4, 12], "from_night": 5},
+		{"rect": [118, 0, 12, 2], "from_night": 7},
+		{"rect": [118, 98, 12, 2], "from_night": 8}
+	],
 	"start": {
 		"silver": 300,
 		"timber": 400,
-		"regiments": ["spear", "spear", "archer"]
+		"stone": 250,
+		"regiments": ["spearman", "spearman", "archer"]
 	},
 	"dawn": {
 		"silver": 120,
 		"silver_per_night": 20,
 		"timber": 150,
-		"timber_per_night": 25
-	},
-	"horde": {
-		"base": 150,
-		"growth": 1.36,
-		"hp_growth": 0.04,
-		"runners_from_night": 2,
-		"runner_share": 0.08,
-		"runner_share_per_night": 0.025,
-		"spawn_seconds": 35,
-		"spawn_seconds_per_night": 3
-	},
-	"spawns": [
-		{"at": [158, 50], "from_night": 1},
-		{"at": [158, 20], "from_night": 3},
-		{"at": [158, 82], "from_night": 5},
-		{"at": [132, 1], "from_night": 7},
-		{"at": [132, 98], "from_night": 8}
-	],
-	"rocks": [
-		[60, 0, 4, 30], [60, 38, 4, 24], [60, 70, 4, 30],
-		[100, 0, 3, 15], [100, 25, 3, 23], [100, 55, 3, 25], [100, 88, 3, 12],
-		[30, 18, 4, 3], [34, 76, 5, 4], [44, 30, 2, 5], [80, 40, 3, 3], [85, 62, 4, 2],
-		[118, 32, 5, 4], [124, 70, 4, 4], [140, 10, 3, 6], [138, 86, 4, 5]
-	]
+		"timber_per_night": 25,
+		"stone": 80,
+		"stone_per_night": 15
+	}
 }
